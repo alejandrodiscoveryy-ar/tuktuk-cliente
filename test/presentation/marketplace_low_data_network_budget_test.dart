@@ -10,7 +10,7 @@ void main() {
     expect(source, contains('.timeout(const Duration(seconds: 10))'));
     expect(source, contains('if (_loading || !_appVisible) return;'));
     expect(source, contains('_initialRateTimer?.cancel();'));
-    expect(source, contains('const Duration(minutes: 5)'));
+    expect(source, contains('const Duration(minutes: 15)'));
     expect(source, contains('FirebaseMessaging.onMessage.listen'));
   });
 
