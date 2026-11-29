@@ -58,4 +58,42 @@ void main() {
     timer.cancel();
     expect(timer.isActive, isFalse);
   });
+  test('bundle uses a single fetch and validates independent revisions', () async {
+    final runtime = config();
+    final motion = RuntimeConfig(app: 'test', schemaVersion: 2, policy: const {
+      'interval': [10, 5, 10],
+    });
+    var calls = 0;
+    var writes = 0;
+    try {
+      runtime.start(
+        cached: null,
+        companion: motion,
+        fetch: () async {
+          calls++;
+          return {
+            'schema_version': 2, 'app': 'test',
+            'runtime': payload(3, 60),
+            'motion': {
+              'schema_version': 2, 'app': 'test', 'revision': 1,
+              'values': {'interval': 5},
+            },
+          };
+        },
+        persist: (_) async { writes++; },
+        persistCompanion: (_) async { writes++; },
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(calls, 1);
+      expect(writes, 2);
+      expect(runtime.revision, 3);
+      expect(runtime.value('interval'), 60);
+      expect(motion.revision, 1);
+      expect(motion.value('interval'), 5);
+      expect(motion.accept(payload(4, 60), verifiedAt: DateTime.now().toUtc()), isFalse);
+    } finally {
+      runtime.dispose();
+    }
+  });
+
 }
