@@ -44,6 +44,7 @@ class _MarketplaceCustomerTrackingScreenState
     extends State<MarketplaceCustomerTrackingScreen>
     with WidgetsBindingObserver {
   Timer? _pollTimer;
+  late final Duration _trackingPollInterval;
   bool _arrivalNotified = false;
   String get _arrivalNoticeKey => 'arrival_notified_${widget.jobId}';
 
@@ -80,6 +81,7 @@ class _MarketplaceCustomerTrackingScreenState
   @override
   void initState() {
     super.initState();
+    _trackingPollInterval = motionConfig.duration('tracking_poll_seconds');
 
     try {
       _arrivalNotified = Hive.box(_metaBox).get(_arrivalNoticeKey) == true;
@@ -94,7 +96,7 @@ class _MarketplaceCustomerTrackingScreenState
   void _startPolling() {
     _pollTimer?.cancel();
     if (_job?.isTerminal == true) return;
-    _pollTimer = Timer.periodic(const Duration(seconds: 10), (_) => _refresh());
+    _pollTimer = Timer.periodic(_trackingPollInterval, (_) => _refresh());
   }
 
   @override
