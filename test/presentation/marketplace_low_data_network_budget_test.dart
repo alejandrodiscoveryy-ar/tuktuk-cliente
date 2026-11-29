@@ -10,7 +10,9 @@ void main() {
     expect(source, contains('.timeout(const Duration(seconds: 10))'));
     expect(source, contains('if (_loading || !_appVisible) return;'));
     expect(source, contains('_initialRateTimer?.cancel();'));
-    expect(source, contains('const Duration(minutes: 15)'));
+    expect(source, contains("'exchange_poll_seconds'"));
+    final policy = File('lib/services/runtime_config.dart').readAsStringSync();
+    expect(policy, contains("'exchange_poll_seconds': [900, 900, 3600]"));
     expect(source, contains('FirebaseMessaging.onMessage.listen'));
   });
 
