@@ -88,14 +88,16 @@ class RuntimeConfig {
         final response = await fetch().timeout(const Duration(seconds: 8));
         final now = DateTime.now().toUtc();
         final bundle = response is Map && response['schema_version'] == 2 &&
-            response['app'] == app;
-        final runtime = bundle ? response['runtime'] : response;
+                response['app'] == app
+            ? response
+            : null;
+        final runtime = bundle == null ? response : bundle['runtime'];
         if (accept(runtime, verifiedAt: now)) {
           await persist({'response': runtime, 'verified_at': now.toIso8601String()});
         }
-        if (bundle && companion != null && persistCompanion != null &&
-            companion.accept(response['motion'], verifiedAt: now)) {
-          await persistCompanion({'response': response['motion'], 'verified_at': now.toIso8601String()});
+        if (bundle != null && companion != null && persistCompanion != null &&
+            companion.accept(bundle['motion'], verifiedAt: now)) {
+          await persistCompanion({'response': bundle['motion'], 'verified_at': now.toIso8601String()});
         }
       } catch (_) {
         // Offline or unsupported server: keep last valid config until expiry.
