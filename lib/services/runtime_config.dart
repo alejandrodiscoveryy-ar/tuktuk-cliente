@@ -26,7 +26,9 @@ class RuntimeConfig {
   }
 
   bool accept(Object? raw, {required DateTime verifiedAt}) {
-    if (raw is! Map || raw['schema_version'] != 1 || raw['app'] != app) return false;
+    if (raw is! Map || raw['schema_version'] != 1 || raw['app'] != app) {
+      return false;
+    }
     final revision = raw['revision'];
     final values = raw['values'];
     if (revision is! int || revision < 0 || revision < _revision || values is! Map ||
@@ -36,7 +38,9 @@ class RuntimeConfig {
     final validated = <String, int>{};
     for (final entry in policy.entries) {
       final value = values[entry.key];
-      if (value is! int || value < entry.value[1] || value > entry.value[2]) return false;
+      if (value is! int || value < entry.value[1] || value > entry.value[2]) {
+        return false;
+      }
       validated[entry.key] = value;
     }
     final age = DateTime.now().toUtc().difference(verifiedAt.toUtc());
@@ -72,7 +76,7 @@ class RuntimeConfig {
       } catch (_) {
         // Offline or unsupported server: keep last valid config until expiry.
       }
-    })().whenComplete(() => _inFlight = null);
+    })().whenComplete(() { _inFlight = null; });
     void schedule() {
       _refreshTimer = Timer(Duration(minutes: 30, seconds: Random().nextInt(61)), () {
         unawaited(refresh());
