@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'services/runtime_config.dart';
 import 'dart:convert';
 import 'dart:math';
 import 'dart:ui' as ui;
@@ -116,6 +117,14 @@ Future<void> main() async {
       url: _supabaseUrl, publishableKey: _supabasePublishableKey);
 
   final client = Supabase.instance.client;
+  runtimeConfig.start(
+    cached: Hive.box(_metaBox).get('runtime-config-v1'),
+    fetch: () async => await Supabase.instance.client.rpc(
+      'get_tuktuk_runtime_config_v1', params: {'target_app': runtimeConfig.app},
+    ),
+    persist: (value) => Hive.box(_metaBox).put('runtime-config-v1', value),
+  );
+
   // El token publico de compilacion permite mostrar el mapa de inmediato.
   if (MarketplaceMapService.publicToken.startsWith('pk.')) {
     mbx.MapboxOptions.setAccessToken(MarketplaceMapService.publicToken);

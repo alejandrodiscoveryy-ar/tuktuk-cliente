@@ -102,7 +102,7 @@ void main() {
     expect(map, isNot(contains('tuktuk-client-fleet-coverage-count')));
     expect(map, isNot(contains('tuktuk-client-working-fleet-points')));
     expect(map, isNot(contains('marketplaceSpreadCoincidentFleetPoints')));
-    expect(map, contains('Timer.periodic(const Duration(seconds: 30)'));
+    expect(map, contains('runtimeConfig.periodic(\'fleet_poll_seconds\''));
     expect(booking, contains('loadFleetPoints: () => widget.service.workingFleet('));
     expect(service, contains("_gateway('fleet_presence_v2'"));
     expect(service, contains("'target_session_id': sessionId"));

@@ -134,8 +134,8 @@ class _TuktukCustomerEltoqueBannerState
         if (mounted) unawaited(_refresh());
       });
     });
-    _refreshTimer = Timer.periodic(
-      const Duration(minutes: 15),
+    _refreshTimer = runtimeConfig.periodic(
+      'exchange_poll_seconds',
       (_) => unawaited(_refresh()),
     );
   }

@@ -229,7 +229,7 @@ class _MarketplaceVectorMapState extends State<MarketplaceVectorMap>
   void _startFleetPolling() {
     if (!_fleetForeground || widget.loadFleetPoints == null || _fleetTimer != null) return;
     unawaited(_loadFleet());
-    _fleetTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+    _fleetTimer = runtimeConfig.periodic('fleet_poll_seconds', (_) {
       unawaited(_loadFleet());
     });
   }

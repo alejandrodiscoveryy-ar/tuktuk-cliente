@@ -835,7 +835,7 @@ class _MarketplaceCustomerBookingFlowState
       // Si la conexion vuelve mientras la app esta abierta, se reintenta
       // como maximo en los siguientes 15 minutos; nunca se mantiene un polling
       // activo en segundo plano.
-      _liteRefreshTimer = Timer.periodic(const Duration(minutes: 15), (_) {
+      _liteRefreshTimer = runtimeConfig.periodic('lite_support_poll_seconds', (_) {
         if (mounted && _liteInForeground) {
           unawaited(_refreshAndroidLiteNumber());
         }
