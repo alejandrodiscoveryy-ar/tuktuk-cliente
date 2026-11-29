@@ -46,7 +46,7 @@ void main() {
     expect(source, contains('WidgetsBinding.instance.addObserver(this)'));
     expect(source, contains('WidgetsBinding.instance.removeObserver(this)'));
     expect(source, contains('AppLifecycleState.resumed'));
-    expect(source, contains('Timer.periodic(const Duration(minutes: 15)'));
+    expect(source, contains('runtimeConfig.periodic(\'lite_support_poll_seconds\''));
     expect(source, contains('_refreshAndroidLiteNumber(force: true)'));
     expect(source, contains('_androidLitePhoneForContact()'));
     expect(source, contains('await cache.delete(_litePhoneKey)'));
