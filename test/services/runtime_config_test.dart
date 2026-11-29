@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
-import '../../lib/services/runtime_config.dart';
+import 'package:tuktuk_cliente/services/runtime_config.dart';
 
 void main() {
   RuntimeConfig config() => RuntimeConfig(app: 'test', policy: const {
