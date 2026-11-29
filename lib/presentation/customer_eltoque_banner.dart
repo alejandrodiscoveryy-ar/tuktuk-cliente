@@ -135,7 +135,7 @@ class _TuktukCustomerEltoqueBannerState
       });
     });
     _refreshTimer = Timer.periodic(
-      const Duration(minutes: 5),
+      const Duration(minutes: 15),
       (_) => unawaited(_refresh()),
     );
   }
@@ -248,7 +248,7 @@ class _TuktukCustomerEltoqueBannerState
 
   void _scheduleRateRetry() {
     // Best effort, at most two short retries; normal refresh continues
-    // every five minutes. Never compete with booking and routing requests.
+    // every fifteen minutes. Never compete with booking and routing requests.
     if (_consecutiveRateFailures >= 2 || !mounted) return;
     _consecutiveRateFailures++;
     _rateRetryTimer?.cancel();
