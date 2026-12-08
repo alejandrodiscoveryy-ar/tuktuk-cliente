@@ -182,6 +182,28 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  final historyLabels = <String, String>{
+    'cancelled_by_customer': 'Solicitud cancelada',
+    'cancelled_by_driver': 'Cancelada por el transportista',
+    'settled': 'Servicio finalizado',
+  };
+  for (final entry in historyLabels.entries) {
+    testWidgets('history shows ${entry.key} next to the fare', (tester) async {
+      service.status = entry.key;
+      await tester.pumpWidget(MaterialApp(
+        home: MarketplaceCustomerHistory(service: service, session: _session),
+      ));
+      await _pump(tester);
+      expect(
+        find.text('${entry.value} · Importe de la carrera: 100 CUP'),
+        findsOneWidget,
+      );
+      expect(service.historyCalls, 1);
+      expect(service.finishCalls, 0);
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
+
   for (final actor in ['driver', 'admin']) {
     testWidgets('customer pending rating accessible through history after $actor closure', (tester) async {
       service.status = 'settled';
