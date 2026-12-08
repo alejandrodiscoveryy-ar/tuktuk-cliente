@@ -191,7 +191,9 @@ void main() {
     testWidgets('history shows ${entry.key} next to the fare', (tester) async {
       service.status = entry.key;
       await tester.pumpWidget(MaterialApp(
-        home: MarketplaceCustomerHistory(service: service, session: _session),
+        home: Scaffold(
+          body: MarketplaceCustomerHistory(service: service, session: _session),
+        ),
       ));
       await _pump(tester);
       expect(
