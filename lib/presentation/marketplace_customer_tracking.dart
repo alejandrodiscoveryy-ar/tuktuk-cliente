@@ -13,6 +13,22 @@ String _trackingExactCupAmount(num value) {
       : '${grouped.toString()},${pieces.last}';
 }
 
+String _trackingStatusTitle(String status) => switch (status) {
+      'requested' => 'Preparando solicitud',
+      'published' => 'Buscando transportista',
+      'accepted' => 'Transportista asignado',
+      'en_route' => 'El transportista va hacia ti',
+      'pickup' => 'Transportista en el punto de recogida',
+      'in_progress' => 'Servicio en curso',
+      'completed' => 'Servicio completado',
+      'settled' => 'Servicio finalizado',
+      'cancelled_by_customer' => 'Solicitud cancelada',
+      'cancelled_by_driver' => 'Cancelada por el transportista',
+      'expired' => 'La solicitud expiró',
+      'incident' => 'Servicio en revisión',
+      _ => 'Estado del servicio',
+    };
+
 class MarketplaceCustomerTrackingScreen extends StatefulWidget {
   const MarketplaceCustomerTrackingScreen({
     required this.service,
@@ -402,21 +418,7 @@ class _MarketplaceCustomerTrackingScreenState
     unawaited(_playArrivalSound());
   }
 
-  String _statusTitle(String status) => switch (status) {
-        'requested' => 'Preparando solicitud',
-        'published' => 'Buscando transportista',
-        'accepted' => 'Transportista asignado',
-        'en_route' => 'El transportista va hacia ti',
-        'pickup' => 'Transportista en el punto de recogida',
-        'in_progress' => 'Servicio en curso',
-        'completed' => 'Servicio completado',
-        'settled' => 'Servicio finalizado',
-        'cancelled_by_customer' => 'Solicitud cancelada',
-        'cancelled_by_driver' => 'Cancelada por el transportista',
-        'expired' => 'La solicitud expiró',
-        'incident' => 'Servicio en revisión',
-        _ => 'Estado del servicio',
-      };
+  String _statusTitle(String status) => _trackingStatusTitle(status);
 
   String _statusDescription(String status) => switch (status) {
         'published' =>
@@ -1696,7 +1698,11 @@ class _MarketplaceCustomerHistoryState
                   title: Text(
                     '${job.originText ?? 'Origen'} → ${job.destinationText ?? 'Destino'}',
                   ),
-                  subtitle: Text('${job.finalPrice} ${job.currency}'),
+                  subtitle: Text(
+                    '${_trackingStatusTitle(job.status)} · '
+                    'Importe de la carrera: '
+                    '${_trackingExactCupAmount(job.finalPrice)} ${job.currency}',
+                  ),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () => Navigator.of(context).pop(job),
                 ),
