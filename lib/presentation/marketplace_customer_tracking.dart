@@ -72,6 +72,8 @@ class _MarketplaceCustomerTrackingScreenState
   bool _loading = true;
   bool _refreshing = false;
   bool _cancelling = false;
+  bool _comparing = false;
+  String? _switchKey;
   bool _recovering = false;
   bool _finishing = false;
   final ValueNotifier<double> _trackingMapInset = ValueNotifier<double>(0);
@@ -547,10 +549,157 @@ class _MarketplaceCustomerTrackingScreenState
     }
   }
 
+  Map<String, dynamic>? _retryMap() {
+    try {
+      final data = widget.initialMapData ??
+          MarketplaceCustomerSessionStore(Hive.box(_metaBox))
+              .readActiveJobMap(widget.jobId);
+      if (data == null || data['job_id'] != widget.jobId ||
+          data['retry_options'] is! Map || data['origin'] is! Map ||
+          data['destination'] is! Map) return null;
+      return data;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _compareVehicles() async {
+    final job = _job;
+    final data = _retryMap();
+    if (_comparing || _cancelling || _finishing || data == null ||
+        job == null || job.status != 'published' || job.hasAssignedDriver ||
+        job.serviceCode != 'passenger' || job.scheduledFor != null) return;
+    setState(() {
+      _comparing = true;
+      _error = null;
+    });
+    final flow = CustomerBookingFlowController(
+      MarketplaceMapService(widget.service._client), widget.service, widget.session,
+    );
+    var transferred = false;
+    try {
+      final saved = data['retry_options'] as Map;
+      final current = saved['category'] as String;
+      flow.passengerVehicleCategoryCode = current;
+      flow.passengerCount = saved['passengers'] as int;
+      flow.stopCount = saved['stops'] as int;
+      flow.urgent = saved['urgent'] as bool;
+      flow.note = data['retry_note']?.toString() ?? '';
+      flow.setRidePaymentMethod(saved['payment'] as String);
+      await flow.loadPublishedModalities();
+      if (!mounted) return;
+      if (!flow.publicationReady || flow.serviceCode != 'passenger') {
+        throw StateError('NO_CATALOG');
+      }
+      flow.origin = MarketplaceMapPoint.fromMap({
+        ...data['origin'] as Map, 'label': job.originText ?? 'Origen',
+      });
+      flow.destination = MarketplaceMapPoint.fromMap({
+        ...data['destination'] as Map, 'label': job.destinationText ?? 'Destino',
+      });
+      await flow.refreshRoute();
+      if (!mounted || _job?.status != 'published') return;
+      if (flow.route == null) throw StateError('NO_QUOTE');
+      final options = flow.alternativesFor(current);
+      if (options.isEmpty) {
+        setState(() => _error = 'No hay otras tarifas para este recorrido ahora.');
+        return;
+      }
+      final choice = await showDialog<String>(
+        context: context,
+        builder: (dialog) => SimpleDialog(
+          title: const Text('Precios para tu recorrido'),
+          children: [
+            for (final option in options.entries)
+              SimpleDialogOption(
+                onPressed: () => Navigator.pop(dialog, option.key),
+                child: Text('${marketplacePassengerVehicleLabel(option.key)} · '
+                    '${_trackingExactCupAmount(option.value)} CUP'),
+              ),
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(dialog),
+              child: const Text('Seguir esperando'),
+            ),
+          ],
+        ),
+      );
+      if (!mounted || choice == null || _job?.status != 'published') return;
+      flow.passengerVehicleCategoryCode = choice;
+      await flow.reprice();
+      if (!mounted || _job?.status != 'published') return;
+      final price = flow.alternativesFor(current)[choice];
+      if (flow.error != null || price == null || flow.selectedPrice == null) {
+        throw StateError('NO_PRICE');
+      }
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (dialog) => AlertDialog(
+          title: const Text('¿Cancelar la búsqueda actual?'),
+          content: Text('Podrás revisar ${marketplacePassengerVehicleLabel(choice)} '
+              'por ${_trackingExactCupAmount(price)} CUP con el mismo recorrido. '
+              'La nueva solicitud solo se enviará al pulsar Solicitar transporte.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialog, false),
+                child: const Text('Seguir esperando')),
+            FilledButton(onPressed: () => Navigator.pop(dialog, true),
+                child: const Text('Cancelar y revisar')),
+          ],
+        ),
+      );
+      if (!mounted || confirmed != true || _job?.status != 'published') return;
+      final store = MarketplaceCustomerSessionStore(Hive.box(_metaBox));
+      bool sameTrip() => store.readActiveJobId() == widget.jobId &&
+          store.read()?.token == widget.session.token;
+      if (!sameTrip()) return;
+      final latest = await widget.service.getJob(
+        sessionId: widget.session.sessionId, sessionToken: widget.session.token,
+        jobId: widget.jobId,
+      );
+      if (!mounted || !sameTrip()) return;
+      if (latest.id != widget.jobId || latest.status != 'published' ||
+          !latest.customerCanCancel || latest.hasAssignedDriver ||
+          latest.customerCancellationRequiresReason) {
+        setState(() => _job = latest);
+        return;
+      }
+      // El servidor bloquea este motivo si se asigna un conductor entre llamadas.
+      final result = await widget.service.cancelJob(
+        sessionId: widget.session.sessionId, sessionToken: widget.session.token,
+        jobId: widget.jobId, reason: 'Cancelación antes de asignar conductor',
+        idempotencyKey: _switchKey ??= _marketplaceUuid(),
+      );
+      if (!mounted || !sameTrip()) return;
+      if (result.jobId != widget.jobId || result.status != 'cancelled_by_customer') {
+        throw StateError('UNCONFIRMED_CANCELLATION');
+      }
+      _pollTimer?.cancel();
+      await store.clearActiveJobId();
+      if (!mounted) return;
+      Navigator.of(context).pushAndRemoveUntil(
+        MaterialPageRoute<void>(builder: (_) => MarketplaceCustomerShell(
+          client: widget.service._client, reviewBooking: flow,
+        )),
+        (route) => false,
+      );
+      transferred = true;
+    } catch (_) {
+      if (!mounted) return;
+      await _refresh();
+      if (mounted) {
+        setState(() => _error = 'No se completó el cambio. Comprueba el estado '
+            'de tu viaje. No se envió otra solicitud.');
+      }
+    } finally {
+      if (!transferred) flow.dispose();
+      if (mounted) setState(() => _comparing = false);
+    }
+  }
+
   Future<void> _cancelJob() async {
     final displayed = _job;
     if (displayed == null ||
         !displayed.customerCanCancel ||
+        _comparing ||
         _cancelling ||
         _finishing) {
       return;
@@ -1148,7 +1297,7 @@ class _MarketplaceCustomerTrackingScreenState
             ),
           if (canCancel)
             TextButton.icon(
-              onPressed: _cancelling || _finishing ? null : _cancelJob,
+              onPressed: _cancelling || _finishing || _comparing ? null : _cancelJob,
               icon: const Icon(Icons.close_rounded, size: 18),
               label: Text(_cancelling ? 'Cancelando...' : 'Cancelar solicitud'),
               style: TextButton.styleFrom(
@@ -1344,6 +1493,16 @@ class _MarketplaceCustomerTrackingScreenState
                       ),
                     ),
                     const SizedBox(height: 4),
+                    if (_retryMap() != null) ...[
+                      const Text('Compara precios sin cancelar tu búsqueda.',
+                          style: TextStyle(fontSize: 12)),
+                      TextButton.icon(
+                        key: const ValueKey('compare-vehicle-prices'),
+                        onPressed: _comparing || _cancelling ? null : _compareVehicles,
+                        icon: const Icon(Icons.compare_arrows),
+                        label: Text(_comparing ? 'Consultando…' : 'Ver otros precios'),
+                      ),
+                    ] else
                     const Text(
                       'Puedes seguir buscando. Si prefieres cambiar de modalidad, '
                       'confirma primero la cancelación y cotiza de nuevo. '

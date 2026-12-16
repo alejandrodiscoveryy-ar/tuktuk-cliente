@@ -83,6 +83,10 @@ void main() {
     final booking = File('lib/presentation/marketplace_customer_booking_flow.dart').readAsStringSync();
     final service = File('lib/data/marketplace_customer_service.dart').readAsStringSync();
     expect(map, contains("tuktuk-client-fleet-vehicle-coverage"));
+    final coverageLayer = map.split("id: 'tuktuk-client-fleet-vehicle-coverage'").last.split('));').first;
+    expect(coverageLayer, contains('circleOpacity:'));
+    expect(coverageLayer, isNot(contains('iconImageExpression')));
+    expect(map, contains('!_fleetForeground || widget.loadFleetPoints == null'));
     expect(map, isNot(contains('final columns = sqrt(group.length).ceil()')));
     expect(map, isNot(contains('final row = i ~/ columns')));
     expect(map, contains('final angle = 2 * pi * i / group.length + 0.29'));

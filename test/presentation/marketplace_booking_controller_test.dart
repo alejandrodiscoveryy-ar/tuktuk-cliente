@@ -150,6 +150,32 @@ void main() {
     flow.dispose();
   });
 
+  test('comparison never publishes and keeps only compatible public CUP fares', () {
+    flow.publishedPassengerCategories = const [
+      'tricycle', 'light_car', 'motorcycle', 'comfort', 'bicitaxi', 'other',
+    ];
+    flow.route = const MarketplaceRouteQuote(
+      distanceKm: 9, durationSeconds: 1200, routePoints: [], routeToken: 'signed',
+      prices: {
+        'passenger_by_category': {
+          'motorcycle': {'recommended_price': 220},
+          'light_car': {'recommended_price': 420},
+          'tricycle': {'recommended_price': 300},
+          'comfort': {'recommended_price': 'NaN'},
+          'other': {'recommended_price': 30, 'currency': 'USD'},
+          'bicitaxi': {'recommended_price': 0},
+          'van': {'recommended_price': 500},
+        },
+      },
+    );
+    expect(flow.alternativesFor('light_car'), {'tricycle': 300, 'motorcycle': 220});
+    flow.passengerCount = 2;
+    expect(flow.alternativesFor('light_car'), {'tricycle': 300});
+    flow.publicationReady = false;
+    expect(flow.alternativesFor('light_car'), isEmpty);
+    expect(map.createCalls, 0);
+  });
+
   test(
     'route waits for both points, origin change invalidates old route',
     () async {

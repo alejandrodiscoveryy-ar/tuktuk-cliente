@@ -240,7 +240,7 @@ class _MarketplaceVectorMapState extends State<MarketplaceVectorMap>
     _fleetRequestPending = true;
     try {
       final points = await loader().timeout(const Duration(seconds: 12));
-      if (!mounted || widget.loadFleetPoints == null) return;
+      if (!mounted || !_fleetForeground || widget.loadFleetPoints == null) return;
       // Preserve both anonymous layers; availability is always explicit.
       _fleetPoints = points;
       await _refreshFleetSource();
@@ -613,16 +613,14 @@ class _MarketplaceVectorMapState extends State<MarketplaceVectorMap>
           _fleetPoints.where((point) => point.source != 'fleet_live').toList(),
         ),
       ));
-      await map.addLayer(mbx.SymbolLayer(
+      // Indicar zonas de actividad previa sin dibujar vehículos históricos.
+      await map.addLayer(mbx.CircleLayer(
         id: 'tuktuk-client-fleet-vehicle-coverage',
         sourceId: _sourceCoverage,
-        iconImageExpression: const ['get', 'icon'],
-        iconOffsetExpression: const ['array', 'number', 2, ['get', 'offset']],
-        iconSize: 0.92,
-        iconOpacity: 0.82,
-        iconEmissiveStrength: 1.0,
-        iconAllowOverlap: true,
-        iconIgnorePlacement: true,
+        circleColor: 0xFF51ADDD,
+        circleRadius: 24,
+        circleBlur: 0.95,
+        circleOpacity: 0.18,
         slot: 'top',
       ));
       // Only truly available vehicles receive full-opacity markers.

@@ -393,8 +393,10 @@ class MarketplaceCustomerSessionStore {
     required MarketplaceMapPoint destination,
     required List<MarketplaceMapPoint> routePoints,
     required double distanceKm,
+    Map<String, dynamic>? retryOptions,
   }) async {
     await _box.put(_activeJobMapKey, <String, dynamic>{
+      if (retryOptions != null) 'retry_options': retryOptions,
       'job_id': jobId,
       'origin': origin.toMap(),
       'destination': destination.toMap(),

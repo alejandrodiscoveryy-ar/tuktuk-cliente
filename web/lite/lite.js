@@ -521,7 +521,7 @@
       liveNumber = info.number;
       cachedNumber = info.number;
       saveCachedSupport(root.localStorage, info.number, config.projectId, Date.now(), info.hours || DEFAULT_HOURS);
-      render('Servicio disponible');
+      render('Puedes contactar a un operador');
     } else if (info.status === 'inactive') {
       liveNumber = null;
       cachedNumber = null;
@@ -533,14 +533,15 @@
       cachedNumber = readCachedSupport(root.localStorage,
         config ? config.projectId : PUBLIC_PROJECT_ID);
       render(cachedNumber ?
-        'Servicio disponible' :
+        'Solo SMS · Contacto guardado' :
         'Contacto no disponible. Usa TukTuk completo.');
     }
     if (!liveNumber && !cachedNumber && initial) root.location.replace(fallbackUrl);
     return liveNumber;
   }
   consent.addEventListener('change', () => render(
-    liveNumber || cachedNumber ? 'Servicio disponible' :
+    liveNumber ? 'Puedes contactar a un operador' :
+    cachedNumber ? 'Solo SMS · Contacto guardado' :
       'Contacto no disponible. Usa TukTuk completo.'));
   async function openMessaging(channel) {
     if (busy || !consent.checked ||

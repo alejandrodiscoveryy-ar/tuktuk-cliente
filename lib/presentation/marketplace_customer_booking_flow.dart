@@ -215,6 +215,27 @@ class CustomerBookingFlowController extends ChangeNotifier {
     return _categoryQuoteCache[category];
   }
 
+  // Al comparar, se conserva el grupo de pasajeros y se descartan tarifas
+  // incompletas. La selección se cotiza otra vez antes de tocar el pedido.
+  Map<String, double> alternativesFor(String currentCategory) {
+    if (!publicationReady || serviceCode != 'passenger' ||
+        scheduledFor != null || promo != null || route == null) {
+      return const {};
+    }
+    final prices = route!.prices['passenger_by_category'];
+    final result = <String, double>{};
+    if (prices is! Map) return result;
+    for (final code in publishedPassengerCategories) {
+      if (code == currentCategory ||
+          (code == 'motorcycle' && passengerCount > 1)) continue;
+      final row = prices[code];
+      if (row is! Map || (row['currency'] ?? 'CUP') != 'CUP') continue;
+      final cup = double.tryParse(row['recommended_price'].toString());
+      if (cup != null && cup.isFinite && cup > 0) result[code] = cup;
+    }
+    return result;
+  }
+
   // Solo el gateway autorizado calcula importes: no hay precios inventados.
   // Una peticion cada vez para evitar rafagas; los resultados caducos se descartan.
   Future<void> loadCategoryComparisons() async {
@@ -1909,6 +1930,25 @@ class _MarketplaceCustomerBookingFlowState
             top: 4,
             child: _floatingOriginDestination(),
           ),
+          if (origin == null && _selectingOrigin == null &&
+              MarketplaceMapService.publicToken.isNotEmpty)
+            const Positioned(
+              top: 161,
+              left: 14,
+              child: IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: Color(0xDA10202A),
+                    borderRadius: BorderRadius.all(Radius.circular(12)),
+                  ),
+                  child: Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    child: Text('Azul tenue · Cobertura histórica',
+                        style: TextStyle(color: Colors.white, fontSize: 11)),
+                  ),
+                ),
+              ),
+            ),
           Positioned(
             left: 10,
             right: 10,
@@ -3052,7 +3092,19 @@ class _MarketplaceCustomerBookingFlowState
         // aun si la persistencia local falla. No incluye datos del conductor.
         final quote = flow.route;
         if (flow.origin != null && flow.destination != null && quote != null) {
+          final retryOptions = flow.serviceCode == 'passenger' &&
+                  flow.scheduledFor == null && flow.promo == null
+              ? <String, dynamic>{
+                  'category': flow.passengerVehicleCategoryCode,
+                  'passengers': flow.passengerCount,
+                  'stops': flow.stopCount,
+                  'urgent': flow.urgent,
+                  'payment': flow.ridePaymentMethod,
+                }
+              : null;
           transitionMap = <String, dynamic>{
+            if (retryOptions != null) 'retry_options': retryOptions,
+            if (retryOptions != null) 'retry_note': flow.note,
             'job_id': publication.jobId,
             'origin': flow.origin!.toMap(),
             'destination': flow.destination!.toMap(),
@@ -3063,6 +3115,7 @@ class _MarketplaceCustomerBookingFlowState
           };
           await sessionStore.saveActiveJobMap(
             jobId: publication.jobId,
+            retryOptions: retryOptions,
             origin: flow.origin!,
             destination: flow.destination!,
             routePoints: quote.routePoints,

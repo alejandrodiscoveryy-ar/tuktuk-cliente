@@ -23,7 +23,8 @@ class MarketplaceCustomerApp extends StatelessWidget {
 }
 
 class MarketplaceCustomerShell extends StatefulWidget {
-  const MarketplaceCustomerShell({required this.client, super.key});
+  const MarketplaceCustomerShell({required this.client, this.reviewBooking, super.key});
+  final CustomerBookingFlowController? reviewBooking;
 
   final SupabaseClient client;
 
@@ -79,6 +80,12 @@ class _MarketplaceCustomerShellState extends State<MarketplaceCustomerShell> {
         (expiresAt == null || expiresAt.isAfter(DateTime.now().toUtc()))) {
       _existingSession = saved;
       _activeJobId = _sessionStore.readActiveJobId();
+      final review = widget.reviewBooking;
+      if (review != null && _activeJobId == null &&
+          review.session.sessionId == saved.sessionId &&
+          review.session.token == saved.token) {
+        _bookingFlow = review;
+      }
       _nameController.text = saved.displayName ?? '';
       _whatsappController.text = saved.whatsappPhone ?? '';
       _emailController.text = saved.email ?? '';
