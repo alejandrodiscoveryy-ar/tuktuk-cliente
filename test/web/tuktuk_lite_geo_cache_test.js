@@ -84,7 +84,7 @@ test('sin internet, el SMS acepta un contacto cacheado y WhatsApp no se habilita
   callbacks['lite-consent:change']();
   assert.equal(elements['lite-send'].disabled,true,'WhatsApp nunca con cache offline');
   assert.equal(elements['lite-send-sms'].disabled,false,'SMS habilitado con numero reciente');
-  assert.equal(elements['lite-status'].textContent,'Servicio disponible');
+  assert.equal(elements['lite-status'].textContent,'Solo SMS · Contacto guardado');
   callbacks['lite-send-sms:click']();
   await new Promise(resolve=>setImmediate(resolve));
   assert.match(launched,/^sms:\+5355555555\?body=/);
@@ -116,9 +116,10 @@ test('interfaz GPS opcional sin mapa pesado y estado SMS cache',()=>{
   assert.match(html,/id="lite-geo-status"/);
   assert.match(js,/getCurrentPosition/);
   assert.match(js,/readCachedSupport\(root\.localStorage/);
-  assert.match(js,/Servicio disponible/);
+  assert.doesNotMatch(js,/Servicio disponible/);
+  assert.match(js,/Puedes contactar a un operador/);
   assert.match(js,/serviceWorker.register/);
-  assert.match(sw,/tuktuk-lite-static-v2/);
+  assert.match(sw,/tuktuk-lite-static-v3/);
   assert.match(sw,/relative === 'lite.js'/);
   assert.doesNotMatch(sw,/main\.dart\.js|config\.json|firebase/i);
   assert.doesNotMatch(html,/flutter_bootstrap|main\.dart\.js|firebase|mapbox/i);
