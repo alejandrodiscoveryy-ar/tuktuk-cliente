@@ -50,7 +50,7 @@ void main() {
     expect(source, contains('MarketplaceMapService.publicVisualRevision.addListener'));
     expect(source, contains('MarketplaceMapService.publicVisualRevision.removeListener'));
     expect(source, contains('    _layersReady = false;'));
-    expect(source, contains('lineColor: 0xFFFFC400'));
+    expect(source, contains('lineColor: MarketplaceRouteVisualStyle.color'));
     expect(source, contains('pickup_green.png'));
     expect(source, contains('destination_orange.png'));
   });

@@ -139,10 +139,23 @@ class _VectorPilotAppState extends State<_VectorPilotApp> {
         data: _lineData(),
       ));
       await map.addLayer(mbx.LineLayer(
+        id: 'tuktuk-pilot-line-outline',
+        sourceId: _lineSource,
+        lineColor: customer.MarketplaceRouteVisualStyle.outline,
+        lineWidth: customer.MarketplaceRouteVisualStyle.outlineWidth,
+        lineOpacity: customer.MarketplaceRouteVisualStyle.outlineOpacity,
+        lineCap: mbx.LineCap.ROUND,
+        lineJoin: mbx.LineJoin.ROUND,
+        slot: 'top',
+      ));
+      await map.addLayer(mbx.LineLayer(
         id: 'tuktuk-pilot-line-layer',
         sourceId: _lineSource,
-        lineColor: 0xFF26D1AA,
-        lineWidth: 5,
+        lineColor: customer.MarketplaceRouteVisualStyle.color,
+        lineWidth: customer.MarketplaceRouteVisualStyle.strokeWidth,
+        lineEmissiveStrength: customer.MarketplaceRouteVisualStyle.emissiveStrength,
+        lineCap: mbx.LineCap.ROUND,
+        lineJoin: mbx.LineJoin.ROUND,
         slot: 'top',
       ));
       await map.addLayer(mbx.CircleLayer(
