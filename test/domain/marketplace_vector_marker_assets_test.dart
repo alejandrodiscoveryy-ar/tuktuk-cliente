@@ -38,7 +38,7 @@ void main() {
     expect(theme, contains('destinationOrange = Color(0xFFFF963E)'));
     expect(vector, contains('destination_orange.png'));
     expect(vector, contains('tuktuk-client-destination-orange-v8'));
-    expect(vector, contains('lineColor: 0xFFFFC400'));
+    expect(vector, contains('lineColor: MarketplaceRouteVisualStyle.color'));
     expect(booking, contains('color: TuktukTheme.destinationOrange'));
     expect(booking, contains('iconColor: TuktukTheme.destinationOrange'));
     expect(tracking, contains('iconColor: TuktukTheme.destinationOrange'));

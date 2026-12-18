@@ -1,5 +1,17 @@
 part of '../main.dart';
 
+// Approved route style, shared by booking, tracking and isolated map pilot.
+class MarketplaceRouteVisualStyle {
+  const MarketplaceRouteVisualStyle._();
+  static const color = 0xFFFFD54A;
+  static const colorHex = '#FFD54A';
+  static const outline = 0xFF324250;
+  static const strokeWidth = 3.5;
+  static const outlineWidth = 4.5;
+  static const outlineOpacity = .75;
+  static const emissiveStrength = 1.0;
+}
+
 // Shared vector renderer for the real customer booking flow.
 // Only public map configuration and data for this booking are rendered.
 String marketplaceVectorPointGeoJson(MarketplaceMapPoint? point) => jsonEncode({
@@ -644,15 +656,14 @@ class _MarketplaceVectorMapState extends State<MarketplaceVectorMap>
       ));
       // La geometria vial verificada se representa siempre en dorado.
       // Sin slot: sobre el mapa base dark-v11 y estilos privados por igual.
-      // Aura tenue + trazo opaco: contraste legible sin tapar las calles.
+      // Contorno discreto + amarillo luminoso: mismo perfil que Conductor.
       await map.addLayer(
         mbx.LineLayer(
           id: 'tuktuk-client-route-glow',
           sourceId: _sourceRoute,
-          lineColor: 0xFFFFC400,
-          lineOpacity: 0.30,
-          lineWidth: 15,
-          lineBlur: 1.2,
+          lineColor: MarketplaceRouteVisualStyle.outline,
+          lineOpacity: MarketplaceRouteVisualStyle.outlineOpacity,
+          lineWidth: MarketplaceRouteVisualStyle.outlineWidth,
           lineCap: mbx.LineCap.ROUND,
           lineJoin: mbx.LineJoin.ROUND,
         ),
@@ -661,12 +672,21 @@ class _MarketplaceVectorMapState extends State<MarketplaceVectorMap>
         mbx.LineLayer(
           id: 'tuktuk-client-route-line',
           sourceId: _sourceRoute,
-          lineColor: 0xFFFFC400,
+          lineColor: MarketplaceRouteVisualStyle.color,
           lineOpacity: 1.0,
-          lineWidth: 8,
+          lineWidth: MarketplaceRouteVisualStyle.strokeWidth,
+          lineEmissiveStrength: MarketplaceRouteVisualStyle.emissiveStrength,
           lineCap: mbx.LineCap.ROUND,
           lineJoin: mbx.LineJoin.ROUND,
         ),
+      );
+      await map.setStyleLayerProperty(
+        'tuktuk-client-route-line', 'line-color',
+        MarketplaceRouteVisualStyle.colorHex,
+      );
+      await map.setStyleLayerProperty(
+        'tuktuk-client-route-line', 'line-emissive-strength',
+        MarketplaceRouteVisualStyle.emissiveStrength,
       );
       // Iconos premium propios, anclados al punto exacto del mapa.
       // Primero registramos ambos PNG en el estilo Mapbox Web/Android/iOS.

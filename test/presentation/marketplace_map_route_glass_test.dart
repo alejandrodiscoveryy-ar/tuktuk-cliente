@@ -32,17 +32,22 @@ void main() {
     expect(payload['features'], isEmpty);
   });
 
-  test('la ruta tiene un unico trazo luminoso y no negro superpuesto', () {
+  test('la ruta tiene un trazo fino luminoso con contorno discreto', () {
     final source = File(
       'lib/presentation/marketplace_vector_map.dart',
     ).readAsStringSync();
     expect(source, contains("id: 'tuktuk-client-route-line'"));
     expect(source, isNot(contains("id: 'tuktuk-client-route-outline'")));
-    expect(source, contains('lineColor: 0xFFFFC400'));
+    expect(source, contains('lineColor: MarketplaceRouteVisualStyle.color'));
     expect(source, contains("id: 'tuktuk-client-route-glow'"));
-    expect(source, contains('lineOpacity: 0.30'));
+    expect(source, contains('lineOpacity: MarketplaceRouteVisualStyle.outlineOpacity'));
+    expect(MarketplaceRouteVisualStyle.color, 0xFFFFD54A);
+    expect(MarketplaceRouteVisualStyle.strokeWidth, 3.5);
+    expect(MarketplaceRouteVisualStyle.outlineWidth, 4.5);
+    expect(MarketplaceRouteVisualStyle.emissiveStrength, 1.0);
+    expect(source, contains("'line-emissive-strength'"));
     expect(source, contains('lineOpacity: 1.0'));
-    expect(source, contains('lineWidth: 8'));
+    expect(source, contains('lineWidth: MarketplaceRouteVisualStyle.strokeWidth'));
     expect(source, contains('lineCap: mbx.LineCap.ROUND'));
     // La capa de ruta no se ata a un slot de Mapbox Standard:
     // dark-v11 y estilos personalizados deben dibujarla por encima.
