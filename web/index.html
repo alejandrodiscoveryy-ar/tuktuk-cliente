@@ -127,8 +127,12 @@
   }
   // Un enlace personal de Impulsa debe conservar el conductor incluso en red lenta.
   // Lite no puede resolver el perfil ni conservar la preferencia de conductor.
-  if (/^[0-9a-f]{32}$/.test(params.get('conductor') || '') ||
-      (/^[a-z0-9][a-z0-9-]{1,23}$/.test(params.get('aliado') || '') && !(params.get('aliado') || '').endsWith('-'))) {
+  var referral = /^[0-9a-f]{32}$/.test(params.get('conductor') || '') ||
+      (/^[a-z0-9][a-z0-9-]{1,23}$/.test(params.get('aliado') || '') && !(params.get('aliado') || '').endsWith('-'));
+  if (!referral && params.get('mode') !== 'full' && params.get('lite') !== 'unavailable') {
+    window.tuktukStartupLite = liteTarget(false);
+  }
+  if (referral) {
     startFullPreload();
     return;
   }
@@ -169,7 +173,8 @@
     .tuktuk-startup-spinner { box-sizing: border-box; margin-top: 12px; height: 28px; width: 28px; border-radius: 50%; border: 3px solid #1B3B39; border-top-color: #2DD4A3; animation: tuktuk-spin 0.85s linear infinite; }
     #tuktuk-startup-message { color: #93A2B5; font-size: 12px; max-width: 270px; line-height: 1.5; }
     #tuktuk-startup-retry { border: 1px solid #2DD4A3; background: transparent; color: #2DD4A3; padding: 10px 18px; border-radius: 12px; font: inherit; cursor: pointer; }
-    #tuktuk-startup-retry[hidden] { display: none; }
+    #tuktuk-startup-lite { color: #9DEFD6; text-decoration: underline; padding: 7px 10px; }
+    #tuktuk-startup-retry[hidden], #tuktuk-startup-lite[hidden] { display: none; }
 
     @keyframes tuktuk-spin { to { transform: rotate(360deg); } }
     @media (max-height: 640px) { .tuktuk-startup-icon { width: 132px; height: 132px; } }
@@ -185,6 +190,7 @@
       <div class="tuktuk-startup-spinner" aria-hidden="true"></div>
       <div id="tuktuk-startup-message">Iniciando la aplicacion...</div>
       <button type="button" id="tuktuk-startup-retry" hidden>Reintentar</button>
+      <a id="tuktuk-startup-lite" hidden>Probar la versión ligera</a>
 
     </div>
   </div>
@@ -257,14 +263,23 @@
   <script>
     // The Cliente service worker is confined to /cliente/tuk/.
     if ('serviceWorker' in navigator) {
-      window.addEventListener('load', function () {
-        navigator.serviceWorker.register('firebase-messaging-sw.js', {
-          updateViaCache: 'none',
-          scope: './'
-        }).catch(function () {
-          // Notification support is optional for the booking flow.
+      // Shell warming should not compete with the cold Flutter download.
+      window.addEventListener('flutter-first-frame', function () {
+        function register() {
+          navigator.serviceWorker.register('firebase-messaging-sw.js', {
+            updateViaCache: 'none', scope: './'
+          }).catch(function () {
+            // Notification support is optional for the booking flow.
+          });
+        }
+        window.requestAnimationFrame(function () {
+          if (typeof window.requestIdleCallback === 'function') {
+            window.requestIdleCallback(register, { timeout: 2500 });
+          } else {
+            window.setTimeout(register, 1000);
+          }
         });
-      });
+      }, { once: true });
     }
   </script>
 <!-- TUKTUK_STARTUP_SCRIPT_BEGIN -->
@@ -277,6 +292,13 @@
     if (!splash || !message || !retry) return;
 
     var finished = false;
+    var lite = document.getElementById('tuktuk-startup-lite');
+    var liteTimer = window.setTimeout(function () {
+      if (!finished && lite && window.tuktukStartupLite) {
+        lite.href = window.tuktukStartupLite;
+        lite.hidden = false;
+      }
+    }, 5000);
     var slowTimer = window.setTimeout(function () {
       if (finished) return;
       message.textContent = 'El inicio esta tardando. Comprueba tu conexion.';
@@ -292,6 +314,7 @@
       if (finished) return;
       finished = true;
       window.clearTimeout(slowTimer);
+      window.clearTimeout(liteTimer);
       // Wait two paint opportunities before uncovering Flutter's first frame.
       window.requestAnimationFrame(function () {
         window.requestAnimationFrame(function () {
