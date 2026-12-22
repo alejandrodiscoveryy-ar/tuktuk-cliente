@@ -596,6 +596,36 @@ class _MarketplaceVectorMapState extends State<MarketplaceVectorMap>
     }
   }
 
+  // A white-rimmed blue checkpoint flag, not the orange destination pin.
+  // Its lower tip is anchored to the exact waypoint coordinate.
+  Future<void> _registerWaypointFlag(mbx.MapboxMap map) async {
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder);
+    final flag = ui.Path()
+      ..moveTo(7, 5)
+      ..lineTo(65, 5)
+      ..lineTo(53, 28)
+      ..lineTo(65, 49)
+      ..lineTo(7, 49)
+      ..close();
+    final border = Paint()..color = const Color(0xFFF3F7FA)
+      ..strokeWidth = 5..style = PaintingStyle.stroke
+      ..strokeJoin = StrokeJoin.round..strokeCap = StrokeCap.round;
+    final blue = Paint()..color = const Color(0xFF226C9E);
+    canvas.drawLine(const Offset(36, 48), const Offset(36, 85), border);
+    canvas.drawPath(flag, blue);
+    canvas.drawPath(flag, border);
+    final picture = recorder.endRecording();
+    final image = await picture.toImage(72, 90);
+    final png = await image.toByteData(format: ui.ImageByteFormat.png);
+    image.dispose();
+    picture.dispose();
+    if (png == null || !mounted || map != _map) return;
+    await map.addImage('tuktuk-client-waypoint-flag-v1', 2.0,
+      mbx.StyleImage.bytes(png.buffer.asUint8List(
+        png.offsetInBytes, png.lengthInBytes)));
+  }
+
   Future<void> _onStyleLoaded() async {
     final map = _map;
     if (map == null || _layersReady) return;
@@ -712,13 +742,32 @@ class _MarketplaceVectorMapState extends State<MarketplaceVectorMap>
         'tuktuk-client-route-line', 'line-emissive-strength',
         MarketplaceRouteVisualStyle.emissiveStrength,
       );
+      // Keep a contrasting anchor dot at the exact road point. A larger
+      // intermediate flag above it labels each stop in sequence.
       await map.addLayer(mbx.CircleLayer(
         id: 'tuktuk-client-route-waypoints',
         sourceId: _sourceWaypoints,
-        circleColor: MarketplaceRouteVisualStyle.color,
-        circleRadius: 7,
-        circleStrokeColor: 0xFF283744,
-        circleStrokeWidth: 3,
+        circleColor: 0xFF226C9E,
+        circleRadius: 5,
+        circleStrokeColor: 0xFFFFFFFF,
+        circleStrokeWidth: 2,
+      ));
+      await _registerWaypointFlag(map);
+      if (!mounted || map != _map) return;
+      await map.addLayer(mbx.SymbolLayer(
+        id: 'tuktuk-client-route-waypoint-flags',
+        sourceId: _sourceWaypoints,
+        iconImage: 'tuktuk-client-waypoint-flag-v1',
+        iconAnchor: mbx.IconAnchor.BOTTOM,
+        iconSize: 1.0,
+        iconAllowOverlap: true,
+        iconIgnorePlacement: true,
+        textField: '{number}',
+        textSize: 13,
+        textOffset: const [0.0, -2.35],
+        textColor: 0xFFFFFFFF,
+        textAllowOverlap: true,
+        textIgnorePlacement: true,
       ));
       // Iconos premium propios, anclados al punto exacto del mapa.
       // Primero registramos ambos PNG en el estilo Mapbox Web/Android/iOS.

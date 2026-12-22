@@ -25,6 +25,7 @@ class FakeMapService extends MarketplaceMapService {
         : (pricing['route_waypoints'] as List? ?? const [])
             .map((point) => MarketplaceMapPoint.fromMap(point as Map)).toList();
 
+    final amount = (stops.isEmpty ? 3900 : 5700) + (pricing['urgent'] == true ? 1000 : 0);
     return MarketplaceRouteQuote(
       distanceKm: stops.isEmpty ? 9 : 15,
       durationSeconds: stops.isEmpty ? 1200 : 1800,
@@ -33,11 +34,11 @@ class FakeMapService extends MarketplaceMapService {
       routeToken: 'signed',
       prices: {
         'passenger': {
-          'recommended_price': stops.isEmpty ? 3900 : 5700,
+          'recommended_price': amount,
         },
         'passenger_by_category': {
           'motorcycle': {
-            'recommended_price': stops.isEmpty ? 3900 : 5700,
+            'recommended_price': amount,
           },
         },
       },
@@ -53,7 +54,8 @@ class FakeMapService extends MarketplaceMapService {
   }) async {
     priceCalls++;
 
-    final price = pricing['urgent'] == true ? 4900 : 3900;
+    final hasStops = (pricing['route_waypoints'] as List? ?? const []).isNotEmpty;
+    final price = (hasStops ? 5700 : 3900) + (pricing['urgent'] == true ? 1000 : 0);
 
     return MarketplaceRouteQuote(
       distanceKm: 9,
@@ -362,6 +364,11 @@ void main() {
     const second = MarketplaceMapPoint(label:'Parque',lat:23.14,lon:-82.34);
     await flow.setWaypoints([first,second]);
     expect(flow.route?.distanceKm,15);
+    expect(flow.priceWithoutStops, 3900);
+    expect(flow.stopPriceDifference, 1800);
+    expect(flow.distanceWithoutStops, 9);
+    expect(map.routeCalls, 2); // no duplicate directions call for same options
+
     expect(flow.stopCount,2);
     expect(flow.route?.matchesWaypoints([first,second]),isTrue);
     expect(map.lastRoutePricing?['route_waypoints'],[first.toWaypoint(),second.toWaypoint()]);
@@ -371,6 +378,27 @@ void main() {
     await flow.setWaypoints([]);
     expect(flow.stopCount,0);
     expect(flow.route?.distanceKm,9);
+    expect(flow.priceWithoutStops, isNull);
+    expect(flow.stopPriceDifference, isNull);
+  });
+
+  test('changing pricing options compares like-for-like direct and stopped routes', () async {
+    flow.setOrigin(origin);
+    flow.setDestination(destination);
+    await waitForVerifiedRoute(flow);
+    await flow.setWaypoints([const MarketplaceMapPoint(label:'Parque',lat:23.13,lon:-82.39)]);
+    expect(flow.stopPriceDifference, 1800);
+    flow.urgent = true;
+    // Never reuse the old base with different pricing options.
+    expect(flow.priceWithoutStops, isNull);
+    await flow.reprice();
+    for (var i = 0; i < 10 && flow.priceWithoutStops == null; i++) {
+      await Future<void>.delayed(Duration.zero);
+    }
+    expect(flow.selectedPrice?['recommended_price'], 6700);
+    expect(flow.priceWithoutStops, 4900);
+    expect(flow.stopPriceDifference, 1800);
+    expect(map.createCalls, 0);
   });
 
   test('old server cannot silently quote a direct route for geolocated stops', () async {
