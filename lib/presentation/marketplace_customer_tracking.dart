@@ -1127,10 +1127,13 @@ class _MarketplaceCustomerTrackingScreenState
               : distance <= 8
                   ? 11.3
                   : 10.3;
+          final bounds = [origin, ...waypoints, destination, ...points];
           return MarketplaceVectorMap(
             initialCenter: LatLng(
-              (origin.lat + destination.lat) / 2,
-              (origin.lon + destination.lon) / 2,
+              (bounds.map((p) => p.lat).reduce(min) +
+                  bounds.map((p) => p.lat).reduce(max)) / 2,
+              (bounds.map((p) => p.lon).reduce(min) +
+                  bounds.map((p) => p.lon).reduce(max)) / 2,
             ),
             initialZoom: zoom,
             ornamentBottomInset: _trackingMapInset,

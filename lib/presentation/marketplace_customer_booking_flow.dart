@@ -168,6 +168,111 @@ class CustomerBookingFlowController extends ChangeNotifier {
     notifyListeners();
     await refreshRoute();
   }
+  // Compare only identical origin, destination, modality and pricing options.
+  // The direct route is a separately verified server quote, never an estimate
+  // derived by subtracting a guessed stop fee from the current price.
+  MarketplaceRouteQuote? _directQuote;
+  String? _directQuoteKey;
+  DateTime? _directQuoteAt;
+  String? _pendingDirectKey;
+  int _pendingDirectRevision = -1;
+
+  Map<String, dynamic> _withoutStops(Map<String, dynamic> options) =>
+      <String, dynamic>{...options}..remove('route_waypoints')..['stop_count'] = 0;
+
+  String? get _directKey {
+    final a = origin, b = destination;
+    if (a == null || b == null) return null;
+    return jsonEncode([a.lat, a.lon, b.lat, b.lon, _withoutStops(pricing)]);
+  }
+
+  Map<String, dynamic>? _priceFrom(MarketplaceRouteQuote? quote) {
+    final Object? row = serviceCode == 'passenger'
+        ? (quote?.prices['passenger_by_category'] is Map
+            ? (quote!.prices['passenger_by_category'] as Map)[selectedVehicleCategoryCode]
+            : null)
+        : quote?.prices[serviceCode];
+    return row is Map ? Map<String, dynamic>.from(row) : null;
+  }
+
+  double? _recommendedCup(Map<String, dynamic>? row) {
+    if (row == null || (row['currency'] ?? 'CUP') != 'CUP') return null;
+    final price = double.tryParse('${row['recommended_price']}');
+    return price != null && price.isFinite && price >= 0 ? price : null;
+  }
+
+  bool get comparingStopPrice => waypoints.isNotEmpty &&
+      _directKey != null && _pendingDirectKey == _directKey &&
+      _pendingDirectRevision == _pricingRevision;
+
+  double? get priceWithoutStops {
+    if (waypoints.isEmpty || loading || route == null || error != null ||
+        _directQuoteKey != _directKey || _directQuoteAt == null) {
+      return null;
+    }
+    final baseline = _priceFrom(_directQuote);
+    final current = selectedPrice;
+    // A newer tariff or exchange rate invalidates the old comparison.
+    if (baseline?['pricing_version'] != current?['pricing_version'] ||
+        baseline?['exchange_rate_snapshot'] != current?['exchange_rate_snapshot']) {
+      return null;
+    }
+    return _recommendedCup(current) == null ? null : _recommendedCup(baseline);
+  }
+
+  double? get stopPriceDifference {
+    final baseline = priceWithoutStops;
+    final total = _recommendedCup(selectedPrice);
+    return baseline == null || total == null ? null : total - baseline;
+  }
+
+  double? get distanceWithoutStops =>
+      priceWithoutStops == null ? null : _directQuote?.distanceKm;
+
+  void _rememberDirectQuote(MarketplaceRouteQuote quote, String key) {
+    _directQuote = quote;
+    _directQuoteKey = key;
+    _directQuoteAt = DateTime.now();
+  }
+
+  Future<void> _updateDirectComparison(
+      MarketplaceRouteQuote quote, int revision) async {
+    final a = origin, b = destination, key = _directKey;
+    if (a == null || b == null || key == null || revision != _pricingRevision) return;
+    if (waypoints.isEmpty) {
+      if (stopCount == 0) _rememberDirectQuote(quote, key);
+      return;
+    }
+    final directPrice = _priceFrom(_directQuote);
+    final currentPrice = _priceFrom(quote);
+    if (_directQuoteKey == key && _directQuoteAt != null &&
+        DateTime.now().difference(_directQuoteAt!) <= const Duration(minutes: 2) &&
+        currentPrice?['pricing_version'] == directPrice?['pricing_version'] &&
+        currentPrice?['exchange_rate_snapshot'] == directPrice?['exchange_rate_snapshot'] &&
+        _recommendedCup(directPrice) != null) return;
+    if (_pendingDirectKey == key && _pendingDirectRevision == revision) return;
+    _pendingDirectKey = key;
+    _pendingDirectRevision = revision;
+    notifyListeners();
+    try {
+      final pending = mapService.route(origin: a, destination: b,
+          pricing: _withoutStops(pricing));
+      final direct = await pending.timeout(const Duration(seconds: 22));
+      if (revision == _pricingRevision && _directKey == key &&
+          waypoints.isNotEmpty && direct.matchesWaypoints(const [])) {
+        _rememberDirectQuote(direct, key);
+      }
+    } catch (_) {
+      // A missing comparison must not prevent a valid stopped-route quote.
+    } finally {
+      if (_pendingDirectRevision == revision) {
+        _pendingDirectKey = null;
+        _pendingDirectRevision = -1;
+        if (revision == _pricingRevision) notifyListeners();
+      }
+    }
+  }
+
   bool urgent = false;
   bool loadHelp = false;
   bool unloadHelp = false;
@@ -472,6 +577,11 @@ class CustomerBookingFlowController extends ChangeNotifier {
     passengerCount = 1;
     stopCount = 0;
     _waypoints = const [];
+    _directQuote = null;
+    _directQuoteKey = null;
+    _directQuoteAt = null;
+    _pendingDirectKey = null;
+    _pendingDirectRevision = -1;
     urgent = false;
     loadHelp = false;
     unloadHelp = false;
@@ -610,6 +720,7 @@ class CustomerBookingFlowController extends ChangeNotifier {
           throw StateError('ROUTE_WAYPOINTS_NOT_VERIFIED');
         }
         route = result;
+        unawaited(_updateDirectComparison(result, revision));
         customer_impulsa_analytics.track('quote_ready', priceCup: _analyticsRecommendedPrice(result));
         unawaited(loadCategoryComparisons());
       }
@@ -635,16 +746,21 @@ class CustomerBookingFlowController extends ChangeNotifier {
     loading = true;
     notifyListeners();
     try {
+      final requestedPricing = pricing;
       final pendingPrice = mapService.reprice(
         origin: start,
         destination: end,
         routeToken: previous.routeToken,
-        pricing: pricing,
+        pricing: requestedPricing,
       );
       final updated = kIsWeb
           ? await pendingPrice
           : await pendingPrice.timeout(const Duration(seconds: 22));
       if (revision != _pricingRevision) return;
+      if (jsonEncode(pricing) != jsonEncode(requestedPricing)) {
+        await refreshRoute();
+        return;
+      }
       if (!updated.matchesWaypoints(waypoints)) {
         throw StateError('ROUTE_WAYPOINTS_NOT_VERIFIED');
       }
@@ -657,6 +773,7 @@ class CustomerBookingFlowController extends ChangeNotifier {
         routeWaypoints: updated.routeWaypoints,
       );
       error = null;
+      unawaited(_updateDirectComparison(route!, revision));
       unawaited(loadCategoryComparisons());
     } catch (cause) {
       if (revision != _pricingRevision) return;
@@ -675,6 +792,13 @@ class CustomerBookingFlowController extends ChangeNotifier {
     }
   }
 
+  @override
+  void dispose() {
+    _pricingRevision++;
+    _categoryQuoteRequestId++;
+    super.dispose();
+  }
+
   Future<MarketplaceCustomerRequestDraft> submit() async {
     final start = origin, end = destination, current = route;
     if (!publicationReady ||
@@ -689,7 +813,7 @@ class CustomerBookingFlowController extends ChangeNotifier {
         current == null ||
         selectedPrice == null ||
         !current.matchesWaypoints(waypoints) ||
-        (waypoints.isNotEmpty && (loading || error != null))) {
+        (waypoints.isNotEmpty && (loading || error != null || priceWithoutStops == null))) {
       throw StateError('BOOKING_INCOMPLETE');
     }
     _ridePaymentMethodLocked = true;
@@ -860,6 +984,7 @@ class _MarketplaceCustomerBookingFlowState
   final volumeController = TextEditingController();
   Timer? pricingDebounce;
   bool _publishing = false;
+  bool _confirmingStops = false;
   bool _tryingAutoPickup = false;
   bool _locatingPickup = false;
   int _pickupLocationRevision = 0;
@@ -2226,7 +2351,8 @@ class _MarketplaceCustomerBookingFlowState
   Widget _quoteStickyFooter() {
     final price = _priceLabel(flow.selectedPrice, flow.serviceCode);
     final enabled = flow.route != null && flow.selectedPrice != null &&
-        !flow.loading && !_publishing;
+        !flow.loading && !_publishing && !_confirmingStops &&
+        (flow.waypoints.isEmpty || flow.priceWithoutStops != null);
     return Container(
       decoration: const BoxDecoration(
         gradient: LinearGradient(
@@ -2521,6 +2647,7 @@ class _MarketplaceCustomerBookingFlowState
             ],
           ],
         ),
+        if (flow.waypoints.isNotEmpty) _stopComparisonCard(),
         if (flow.loading) const LinearProgressIndicator(),
         if (flow.error != null) ...[
           Text(flow.error!, style: const TextStyle(color: TuktukTheme.danger)),
@@ -2538,6 +2665,65 @@ class _MarketplaceCustomerBookingFlowState
           ),
         const SizedBox(height: 4),
       ],
+    );
+  }
+
+  Widget _stopComparisonCard() {
+    final count = flow.waypoints.length;
+    final previous = flow.priceWithoutStops;
+    final change = flow.stopPriceDifference;
+    final distance = flow.distanceWithoutStops;
+    final total = flow.route?.distanceKm;
+    final differenceText = change == null ? null :
+        '${change >= 0 ? '+' : '−'}${_formatPriceAmount(change.abs())} CUP';
+    return Container(
+      key: const ValueKey('booking-stop-price-comparison'),
+      margin: const EdgeInsets.only(top: 4, bottom: 7),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+      decoration: BoxDecoration(
+        color: const Color(0xFF23313A),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0x66FFD54A)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(children: [
+            const Icon(Icons.flag_rounded, color: Color(0xFF63B9EB), size: 18),
+            const SizedBox(width: 7),
+            Expanded(child: Text('$count parada${count == 1 ? '' : 's'} · banderas azules',
+              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13))),
+            TextButton(onPressed: _showStopsSheet, child: const Text('Editar')),
+          ]),
+          if (previous != null && differenceText != null) ...[
+            Row(children: [
+              Expanded(child: Text('Sin paradas: ${_formatPriceAmount(previous)} CUP',
+                  style: const TextStyle(fontSize: 12, color: TuktukTheme.muted))),
+              Text(differenceText, style: const TextStyle(fontSize: 14,
+                  color: TuktukTheme.gold, fontWeight: FontWeight.w800)),
+            ]),
+            const SizedBox(height: 4),
+            Row(children: [
+              if (distance != null && total != null)
+                Expanded(child: Text('${distance.toStringAsFixed(1)} → ${total.toStringAsFixed(1)} km',
+                    style: const TextStyle(fontSize: 12, color: TuktukTheme.muted)))
+              else const Spacer(),
+              Text('Con paradas: ${_priceLabel(flow.selectedPrice, flow.serviceCode)}',
+                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800)),
+            ]),
+          ] else if (flow.loading || flow.comparingStopPrice)
+            const Text('Calculando el precio con y sin paradas…',
+                style: TextStyle(fontSize: 12, color: TuktukTheme.muted))
+          else ...[
+            Text('Total con paradas: ${_priceLabel(flow.selectedPrice, flow.serviceCode)}',
+                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800)),
+            const Text('No se pudo comparar con el recorrido directo.',
+                style: TextStyle(fontSize: 12, color: TuktukTheme.muted)),
+            TextButton(onPressed: flow.refreshRoute,
+                child: const Text('Reintentar comparación')),
+          ],
+        ],
+      ),
     );
   }
 
@@ -3012,6 +3198,15 @@ class _MarketplaceCustomerBookingFlowState
                         value: flow.origin?.label ?? '',
                       ),
                       const Divider(color: TuktukTheme.border, height: 1),
+                      for (var i = 0; i < flow.waypoints.length; i++) ...[
+                        TuktukSummaryRow(
+                          icon: Icons.alt_route_rounded,
+                          label: 'Parada ${i + 1}',
+                          value: flow.waypoints[i].label,
+                          iconColor: TuktukTheme.gold,
+                        ),
+                        const Divider(color: TuktukTheme.border, height: 1),
+                      ],
                       TuktukSummaryRow(
                         icon: Icons.flag_outlined,
                         label: 'Destino',
@@ -3029,6 +3224,7 @@ class _MarketplaceCustomerBookingFlowState
                     ],
                   ),
                 ),
+                if (flow.waypoints.isNotEmpty) _stopComparisonCard(),
                 const SizedBox(height: 14),
                 TuktukGlassCard(
                   padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 12),
@@ -3161,7 +3357,9 @@ class _MarketplaceCustomerBookingFlowState
           Padding(
             padding: const EdgeInsets.fromLTRB(18, 8, 18, 16),
             child: TuktukPrimaryButton(
-              onPressed: flow.loading || _publishing ? null : _submit,
+              onPressed: flow.loading || _publishing || _confirmingStops ||
+                  (flow.waypoints.isNotEmpty && flow.priceWithoutStops == null)
+                  ? null : _submit,
               label: _publishing ? 'Publicando...' : 'Solicitar transporte',
             ),
           ),
@@ -3176,6 +3374,62 @@ class _MarketplaceCustomerBookingFlowState
 
   Future<void> _submit() async {
     if (_publishing || flow.loading) return;
+    if (_confirmingStops) return;
+    if (flow.waypoints.isNotEmpty) {
+      final quote = flow.route;
+      final direct = flow.priceWithoutStops;
+      final increment = flow.stopPriceDifference;
+      final settings = jsonEncode(flow.pricing);
+      if (quote == null || direct == null || increment == null) return;
+      final acceptedPrice = _priceLabel(flow.selectedPrice, flow.serviceCode);
+      setState(() => _confirmingStops = true);
+      bool? confirmed;
+      try {
+        confirmed = await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Text('¿Confirmas el viaje con paradas?'),
+            content: SingleChildScrollView(child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (var i = 0; i < flow.waypoints.length; i++)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 5),
+                    child: Text('Parada ${i + 1}: ${flow.waypoints[i].label}'),
+                  ),
+                const Divider(),
+                Text('Sin paradas: ${_formatPriceAmount(direct)} CUP'),
+                Text('Diferencia: ${increment >= 0 ? '+' : '−'}${_formatPriceAmount(increment.abs())} CUP',
+                    style: const TextStyle(color: TuktukTheme.gold, fontWeight: FontWeight.w800)),
+                const SizedBox(height: 7),
+                Text('Con paradas: $acceptedPrice',
+                    style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w900)),
+              ],
+            )),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(context, false),
+                  child: const Text('Volver a editar')),
+              FilledButton(onPressed: () => Navigator.pop(context, true),
+                  child: const Text('Confirmar viaje')),
+            ],
+          ),
+        );
+      } finally {
+        if (mounted) setState(() => _confirmingStops = false);
+      }
+      if (!mounted || confirmed != true) return;
+      // Never submit a different route or a price that changed during review.
+      if (!identical(quote, flow.route) || flow.loading ||
+          flow.priceWithoutStops != direct ||
+          jsonEncode(flow.pricing) != settings ||
+          _priceLabel(flow.selectedPrice, flow.serviceCode) != acceptedPrice) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('La tarifa cambió. Revisa el nuevo precio.')),
+        );
+        return;
+      }
+    }
     setState(() {
       _publishing = true;
       flow.error = null;
