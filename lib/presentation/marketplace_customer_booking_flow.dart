@@ -3373,7 +3373,8 @@ class _MarketplaceCustomerBookingFlowState
   }
 
   Future<void> _submit() async {
-    if (_publishing || _confirmingStops || flow.loading) return;
+    if (_publishing || flow.loading) return;
+    if (_confirmingStops) return;
     if (flow.waypoints.isNotEmpty) {
       final quote = flow.route;
       final direct = flow.priceWithoutStops;
