@@ -30,6 +30,22 @@ String marketplaceVectorPointGeoJson(MarketplaceMapPoint? point) => jsonEncode({
             ],
     });
 
+String marketplaceVectorWaypointGeoJson(List<MarketplaceMapPoint> points) =>
+    jsonEncode({
+      'type': 'FeatureCollection',
+      'features': [
+        for (var i = 0; i < points.length; i++)
+          {
+            'type': 'Feature',
+            'geometry': {
+              'type': 'Point',
+              'coordinates': [points[i].lon, points[i].lat],
+            },
+            'properties': {'number': i + 1},
+          },
+      ],
+    });
+
 String marketplaceVectorLineGeoJson(List<MarketplaceMapPoint> points) =>
     jsonEncode({
       'type': 'FeatureCollection',
@@ -130,6 +146,7 @@ class MarketplaceVectorMap extends StatefulWidget {
     this.originPoint,
     this.destinationPoint,
     this.routePoints = const <MarketplaceMapPoint>[],
+    this.waypointPoints = const <MarketplaceMapPoint>[],
     this.onPointTap,
     this.onCenterMoved,
     super.key,
@@ -148,6 +165,7 @@ class MarketplaceVectorMap extends StatefulWidget {
   final MarketplaceMapPoint? originPoint;
   final MarketplaceMapPoint? destinationPoint;
   final List<MarketplaceMapPoint> routePoints;
+  final List<MarketplaceMapPoint> waypointPoints;
   final ValueChanged<LatLng>? onPointTap;
   final ValueChanged<LatLng>? onCenterMoved;
 
@@ -162,6 +180,7 @@ class _MarketplaceVectorMapState extends State<MarketplaceVectorMap>
   static const _sourceDriver = 'tuktuk-client-vector-driver';
   static const _sourceDriverStale = 'tuktuk-client-vector-driver-stale';
   static const _sourceRoute = 'tuktuk-client-vector-route';
+  static const _sourceWaypoints = 'tuktuk-client-vector-waypoints';
   static const _sourceFleet = 'tuktuk-client-vector-working-fleet';
   static const _sourceCoverage = 'tuktuk-client-vector-fleet-coverage';
   Timer? _fleetTimer;
@@ -204,7 +223,8 @@ class _MarketplaceVectorMapState extends State<MarketplaceVectorMap>
         oldWidget.markerIsDestination != widget.markerIsDestination ||
         oldWidget.originPoint != widget.originPoint ||
         oldWidget.destinationPoint != widget.destinationPoint ||
-        oldWidget.routePoints != widget.routePoints) {
+        oldWidget.routePoints != widget.routePoints ||
+        oldWidget.waypointPoints != widget.waypointPoints) {
       unawaited(_refreshGeometry());
     }
     if (oldWidget.driverPoint != widget.driverPoint ||
@@ -599,6 +619,10 @@ class _MarketplaceVectorMapState extends State<MarketplaceVectorMap>
           data: marketplaceVectorLineGeoJson(widget.routePoints),
         ),
       );
+      await map.addSource(mbx.GeoJsonSource(
+        id: _sourceWaypoints,
+        data: marketplaceVectorWaypointGeoJson(widget.waypointPoints),
+      ));
       await map.addSource(
         mbx.GeoJsonSource(
           id: _sourceDriver,
@@ -688,6 +712,14 @@ class _MarketplaceVectorMapState extends State<MarketplaceVectorMap>
         'tuktuk-client-route-line', 'line-emissive-strength',
         MarketplaceRouteVisualStyle.emissiveStrength,
       );
+      await map.addLayer(mbx.CircleLayer(
+        id: 'tuktuk-client-route-waypoints',
+        sourceId: _sourceWaypoints,
+        circleColor: MarketplaceRouteVisualStyle.color,
+        circleRadius: 7,
+        circleStrokeColor: 0xFF283744,
+        circleStrokeWidth: 3,
+      ));
       // Iconos premium propios, anclados al punto exacto del mapa.
       // Primero registramos ambos PNG en el estilo Mapbox Web/Android/iOS.
       final pickup = await assets.load('assets/map_markers/pickup_green.png');
@@ -815,6 +847,10 @@ class _MarketplaceVectorMapState extends State<MarketplaceVectorMap>
       await _updateSource(
         _sourceRoute,
         marketplaceVectorLineGeoJson(widget.routePoints),
+      );
+      await _updateSource(
+        _sourceWaypoints,
+        marketplaceVectorWaypointGeoJson(widget.waypointPoints),
       );
     } catch (_) {
       if (mounted) {

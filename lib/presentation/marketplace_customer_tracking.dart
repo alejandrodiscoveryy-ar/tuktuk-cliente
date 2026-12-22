@@ -597,7 +597,17 @@ class _MarketplaceCustomerTrackingScreenState
       flow.destination = MarketplaceMapPoint.fromMap({
         ...data['destination'] as Map, 'label': job.destinationText ?? 'Destino',
       });
-      await flow.refreshRoute();
+      final savedStops = saved['route_waypoints'];
+      if (savedStops != null) {
+        if (savedStops is! List || savedStops.length != flow.stopCount ||
+            savedStops.any((point) => point is! Map)) {
+          throw StateError('INVALID_SAVED_WAYPOINTS');
+        }
+        await flow.setWaypoints(savedStops
+            .map((point) => MarketplaceMapPoint.fromMap(point as Map)).toList());
+      } else {
+        await flow.refreshRoute();
+      }
       if (!mounted || _job?.status != 'published') return;
       if (flow.route == null) throw StateError('NO_QUOTE');
       final options = flow.alternativesFor(current);
@@ -1097,6 +1107,11 @@ class _MarketplaceCustomerTrackingScreenState
                   .map((point) => MarketplaceMapPoint.fromMap(point))
                   .toList(growable: false)
               : <MarketplaceMapPoint>[];
+          final rawWaypoints = mapData['route_waypoints'];
+          final waypoints = rawWaypoints is List
+              ? rawWaypoints.whereType<Map>()
+                  .map((point) => MarketplaceMapPoint.fromMap(point)).toList()
+              : <MarketplaceMapPoint>[];
           final gps = _visibleDriverLocation();
           final driverPoint = gps != null
               ? MarketplaceMapPoint(
@@ -1127,6 +1142,7 @@ class _MarketplaceCustomerTrackingScreenState
             originPoint: origin,
             destinationPoint: destination,
             routePoints: points,
+            waypointPoints: waypoints,
           );
         } catch (_) {
           // Probar la siguiente fuente sin inventar coordenadas ni rutas.
