@@ -147,6 +147,27 @@ class CustomerBookingFlowController extends ChangeNotifier {
   String passengerVehicleCategoryCode = 'motorcycle';
   int passengerCount = 1;
   int stopCount = 0;
+  static const maxRouteWaypoints = 20;
+  List<MarketplaceMapPoint> _waypoints = const [];
+  List<MarketplaceMapPoint> get waypoints => _waypoints;
+
+  Future<void> setWaypoints(List<MarketplaceMapPoint> values) async {
+    if (values.length > maxRouteWaypoints) {
+      throw ArgumentError('Demasiadas paradas');
+    }
+    _waypoints = List.unmodifiable(values);
+    stopCount = values.length;
+    _pricingRevision++;
+    _categoryQuoteRequestId++;
+    _categoryQuoteCache.clear();
+    _categoryQuoteSignature = null;
+    route = null;
+    error = null;
+    idempotencyKey = _marketplaceUuid();
+    publishIdempotencyKey = _marketplaceUuid();
+    notifyListeners();
+    await refreshRoute();
+  }
   bool urgent = false;
   bool loadHelp = false;
   bool unloadHelp = false;
@@ -376,6 +397,8 @@ class CustomerBookingFlowController extends ChangeNotifier {
         'scheduled_for': scheduledFor?.toUtc().toIso8601String(),
         'passenger_count': passengerCount,
         'stop_count': stopCount,
+        if (waypoints.isNotEmpty)
+          'route_waypoints': waypoints.map((point) => point.toWaypoint()).toList(),
         'urgent': urgent,
         'load_help': loadHelp,
         'unload_help': unloadHelp,
@@ -448,6 +471,7 @@ class CustomerBookingFlowController extends ChangeNotifier {
     scheduledFor = null;
     passengerCount = 1;
     stopCount = 0;
+    _waypoints = const [];
     urgent = false;
     loadHelp = false;
     unloadHelp = false;
@@ -568,22 +592,34 @@ class CustomerBookingFlowController extends ChangeNotifier {
     error = null;
     notifyListeners();
     try {
+      final requestedPricing = pricing;
       final pendingRoute = mapService.route(
         origin: start,
         destination: end,
-        pricing: pricing,
+        pricing: requestedPricing,
       );
       final result = kIsWeb
           ? await pendingRoute
           : await pendingRoute.timeout(const Duration(seconds: 22));
       if (revision == _pricingRevision) {
+        if (jsonEncode(pricing) != jsonEncode(requestedPricing)) {
+          await refreshRoute();
+          return;
+        }
+        if (!result.matchesWaypoints(waypoints)) {
+          throw StateError('ROUTE_WAYPOINTS_NOT_VERIFIED');
+        }
         route = result;
         customer_impulsa_analytics.track('quote_ready', priceCup: _analyticsRecommendedPrice(result));
         unawaited(loadCategoryComparisons());
       }
     } catch (_) {
-      error =
-          'No pudimos calcular la ruta. Comprueba tu conexión e inténtalo de nuevo.';
+      if (revision == _pricingRevision) {
+        route = null;
+        error = waypoints.isEmpty
+            ? 'No pudimos calcular la ruta. Comprueba tu conexión e inténtalo de nuevo.'
+            : 'No pudimos confirmar el recorrido con las paradas. Reintenta.';
+      }
     } finally {
       if (revision == _pricingRevision) {
         loading = false;
@@ -609,21 +645,27 @@ class CustomerBookingFlowController extends ChangeNotifier {
           ? await pendingPrice
           : await pendingPrice.timeout(const Duration(seconds: 22));
       if (revision != _pricingRevision) return;
+      if (!updated.matchesWaypoints(waypoints)) {
+        throw StateError('ROUTE_WAYPOINTS_NOT_VERIFIED');
+      }
       route = MarketplaceRouteQuote(
         distanceKm: previous.distanceKm,
         durationSeconds: previous.durationSeconds,
         routePoints: previous.routePoints,
         routeToken: previous.routeToken,
         prices: updated.prices,
+        routeWaypoints: updated.routeWaypoints,
       );
       error = null;
       unawaited(loadCategoryComparisons());
     } catch (cause) {
+      if (revision != _pricingRevision) return;
       if (cause.toString().contains('ROUTE_TOKEN_EXPIRED')) {
         loading = false;
         await refreshRoute();
         return;
       }
+      if (waypoints.isNotEmpty) route = null;
       error = 'No pudimos actualizar el precio.';
     } finally {
       if (revision == _pricingRevision) {
@@ -645,7 +687,9 @@ class CustomerBookingFlowController extends ChangeNotifier {
     if (start == null ||
         end == null ||
         current == null ||
-        selectedPrice == null) {
+        selectedPrice == null ||
+        !current.matchesWaypoints(waypoints) ||
+        (waypoints.isNotEmpty && (loading || error != null))) {
       throw StateError('BOOKING_INCOMPLETE');
     }
     _ridePaymentMethodLocked = true;
@@ -681,6 +725,8 @@ class CustomerBookingFlowController extends ChangeNotifier {
           'target_details': {
             'ride_payment_method': _ridePaymentMethod,
             'stop_count': stopCount,
+            if (waypoints.isNotEmpty)
+              'route_waypoints': waypoints.map((point) => point.toWaypoint()).toList(),
             'urgent': urgent,
             'load_help': loadHelp,
             'unload_help': unloadHelp,
@@ -1576,8 +1622,11 @@ class _MarketplaceCustomerBookingFlowState
     if (a == null || b == null || !mounted) {
       return;
     }
-    final latitude = (a.lat + b.lat) / 2;
-    final longitude = (a.lon + b.lon) / 2;
+    final points = [a, ...flow.waypoints, b];
+    final latitude = (points.map((p) => p.lat).reduce(min) +
+        points.map((p) => p.lat).reduce(max)) / 2;
+    final longitude = (points.map((p) => p.lon).reduce(min) +
+        points.map((p) => p.lon).reduce(max)) / 2;
     final zoom = _mapRequestedZoom;
     final degreesPerPixel = 360.0 * cos(latitude * pi / 180.0) /
         (512.0 * pow(2.0, zoom).toDouble());
@@ -1908,6 +1957,7 @@ class _MarketplaceCustomerBookingFlowState
                     destinationPoint: destination,
                     routePoints:
                         route?.routePoints ?? const <MarketplaceMapPoint>[],
+                    waypointPoints: flow.waypoints,
                     onPointTap: flow.origin == null && _selectingOrigin == null ? null : _pickMapPoint,
                   ),
           ),
@@ -2472,8 +2522,14 @@ class _MarketplaceCustomerBookingFlowState
           ],
         ),
         if (flow.loading) const LinearProgressIndicator(),
-        if (flow.error != null)
+        if (flow.error != null) ...[
           Text(flow.error!, style: const TextStyle(color: TuktukTheme.danger)),
+          if (flow.waypoints.isNotEmpty && !flow.loading)
+            TextButton(
+              onPressed: flow.refreshRoute,
+              child: const Text('Reintentar recorrido'),
+            ),
+        ],
         _androidWeakConnectionFallback(),
         if (flow.serviceCode == 'cargo' && flow.selectedPrice == null)
           const Text(
@@ -2621,7 +2677,10 @@ class _MarketplaceCustomerBookingFlowState
               ListTile(
                 leading: const Icon(Icons.alt_route_rounded),
                 title: const Text('Paradas adicionales'),
-                subtitle: Text('${flow.stopCount}'),
+                subtitle: Text(flow.waypoints.isEmpty
+                    ? 'Agrega una dirección o un punto del mapa'
+                    : '${flow.waypoints.length} · ${flow.waypoints.first.label}',
+                    maxLines: 2, overflow: TextOverflow.ellipsis),
                 onTap: () async {
                   await _showStopsSheet();
                   if (sheetContext.mounted) refreshSheet(() {});
@@ -2726,69 +2785,120 @@ class _MarketplaceCustomerBookingFlowState
   }
 
   Future<void> _showStopsSheet() async {
-    await showModalBottomSheet<void>(
+    if (flow.origin == null || flow.destination == null) return;
+    // A cancelled edit leaves the last confirmed route and price untouched.
+    final draft = List<MarketplaceMapPoint>.of(flow.waypoints);
+    final confirmed = await showModalBottomSheet<bool>(
       context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: TuktukTheme.background,
       showDragHandle: true,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setSheetState) => SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(22, 6, 22, 24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Text(
-                  'Paradas adicionales',
-                  style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800),
-                ),
-                const SizedBox(height: 18),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (sheetContext, refreshSheet) => SizedBox(
+          height: MediaQuery.sizeOf(sheetContext).height * .70,
+          child: Column(
+            children: [
+              const Padding(
+                padding: EdgeInsets.fromLTRB(20, 0, 20, 8),
+                child: Text('Paradas intermedias',
+                    style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800)),
+              ),
+              Expanded(
+                child: ListView(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
                   children: [
-                    IconButton.filledTonal(
-                      onPressed: flow.stopCount > 0
-                          ? () {
-                              flow.stopCount--;
-                              setSheetState(() {});
-                              flow.reprice();
-                            }
-                          : null,
-                      icon: const Icon(Icons.remove),
+                    ListTile(
+                      dense: true,
+                      leading: const Icon(Icons.my_location, color: TuktukTheme.mint),
+                      title: Text(flow.origin!.label),
+                      subtitle: const Text('Recogida'),
                     ),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 26),
-                      child: Text(
-                        '${flow.stopCount}',
-                        style: const TextStyle(
-                          fontSize: 30,
-                          fontWeight: FontWeight.w900,
+                    for (var i = 0; i < draft.length; i++)
+                      ListTile(
+                        dense: true,
+                        leading: CircleAvatar(
+                          child: Text('${i + 1}'),
+                        ),
+                        title: Text(draft[i].label),
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            IconButton(
+                              tooltip: 'Editar parada ${i + 1}',
+                              icon: const Icon(Icons.edit_outlined),
+                              onPressed: () async {
+                                final point = await _pickWaypoint(
+                                  sheetContext, i + 1, draft[i]);
+                                if (point != null && sheetContext.mounted) {
+                                  refreshSheet(() => draft[i] = point);
+                                }
+                              },
+                            ),
+                            IconButton(
+                              tooltip: 'Eliminar parada ${i + 1}',
+                              icon: const Icon(Icons.close),
+                              onPressed: () => refreshSheet(() => draft.removeAt(i)),
+                            ),
+                          ],
                         ),
                       ),
-                    ),
-                    IconButton.filledTonal(
-                      onPressed: flow.stopCount < 20
-                          ? () {
-                              flow.stopCount++;
-                              setSheetState(() {});
-                              flow.reprice();
-                            }
-                          : null,
-                      icon: const Icon(Icons.add),
+                    if (draft.length < CustomerBookingFlowController.maxRouteWaypoints)
+                      TextButton.icon(
+                        icon: const Icon(Icons.add_location_alt_outlined),
+                        label: const Text('Agregar parada'),
+                        onPressed: () async {
+                          final point = await _pickWaypoint(
+                            sheetContext, draft.length + 1,
+                            draft.isEmpty ? flow.origin! : draft.last,
+                          );
+                          if (point != null && sheetContext.mounted) {
+                            refreshSheet(() => draft.add(point));
+                          }
+                        },
+                      ),
+                    ListTile(
+                      dense: true,
+                      leading: const Icon(Icons.flag_outlined, color: TuktukTheme.gold),
+                      title: Text(flow.destination!.label),
+                      subtitle: const Text('Destino final'),
                     ),
                   ],
                 ),
-                const SizedBox(height: 18),
-                TuktukPrimaryButton(
-                  label: 'Listo',
-                  onPressed: () => Navigator.of(context).pop(),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
+                child: TuktukPrimaryButton(
+                  label: 'Recalcular recorrido',
+                  onPressed: () => Navigator.of(sheetContext).pop(true),
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
       ),
     );
+    if (!mounted || confirmed != true) return;
+    await flow.setWaypoints(draft);
   }
+
+  Future<MarketplaceMapPoint?> _pickWaypoint(
+    BuildContext sheetContext, int number, MarketplaceMapPoint proximity,
+  ) => Navigator.of(sheetContext).push<MarketplaceMapPoint>(
+    MaterialPageRoute(
+      builder: (context) => Scaffold(
+        appBar: AppBar(title: Text('Parada $number')),
+        body: SafeArea(
+          child: MarketplaceLocationPicker(
+            service: flow.mapService,
+            title: 'Selecciona la parada $number',
+            origin: proximity,
+            onConfirm: (point) => Navigator.of(context).pop(point),
+          ),
+        ),
+      ),
+    ),
+  );
 
   Future<void> _pickSchedule() async {
     final day = await showDatePicker(
@@ -3098,6 +3208,8 @@ class _MarketplaceCustomerBookingFlowState
                   'category': flow.passengerVehicleCategoryCode,
                   'passengers': flow.passengerCount,
                   'stops': flow.stopCount,
+                  if (flow.waypoints.isNotEmpty)
+                    'route_waypoints': flow.waypoints.map((point) => point.toWaypoint()).toList(),
                   'urgent': flow.urgent,
                   'payment': flow.ridePaymentMethod,
                 }
@@ -3109,6 +3221,8 @@ class _MarketplaceCustomerBookingFlowState
             'origin': flow.origin!.toMap(),
             'destination': flow.destination!.toMap(),
             'distance_km': quote.distanceKm,
+            if (flow.waypoints.isNotEmpty)
+              'route_waypoints': flow.waypoints.map((point) => point.toWaypoint()).toList(),
             'route_points': quote.routePoints
                 .map((point) => point.toMap())
                 .toList(growable: false),
@@ -3119,6 +3233,7 @@ class _MarketplaceCustomerBookingFlowState
             origin: flow.origin!,
             destination: flow.destination!,
             routePoints: quote.routePoints,
+            waypoints: flow.waypoints,
             distanceKm: quote.distanceKm,
           );
         }

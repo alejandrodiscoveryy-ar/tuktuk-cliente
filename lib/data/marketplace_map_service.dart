@@ -19,6 +19,7 @@ class MarketplaceMapPoint {
 
   LatLng get latLng => LatLng(lat, lon);
   Map<String, dynamic> toMap() => {'lat': lat, 'lon': lon};
+  Map<String, dynamic> toWaypoint() => {...toMap(), 'label': label};
 
   factory MarketplaceMapPoint.fromMap(Map value) => MarketplaceMapPoint(
         label: value['label']?.toString() ?? 'Ubicación seleccionada',
@@ -39,6 +40,7 @@ class MarketplaceRouteQuote {
     required this.routePoints,
     required this.routeToken,
     required this.prices,
+    this.routeWaypoints = const [],
   });
 
   final double distanceKm;
@@ -46,6 +48,15 @@ class MarketplaceRouteQuote {
   final List<MarketplaceMapPoint> routePoints;
   final String routeToken;
   final Map<String, dynamic> prices;
+  // Empty for legacy two-point quotes. The gateway echoes the signed sequence.
+  final List<MarketplaceMapPoint> routeWaypoints;
+
+  bool matchesWaypoints(List<MarketplaceMapPoint> selected) =>
+      routeWaypoints.length == selected.length &&
+      List.generate(selected.length, (i) => i).every((i) =>
+          routeWaypoints[i].lat == selected[i].lat &&
+          routeWaypoints[i].lon == selected[i].lon &&
+          routeWaypoints[i].label == selected[i].label);
 
   factory MarketplaceRouteQuote.fromMap(Map value) => MarketplaceRouteQuote(
         distanceKm: (value['distance_km'] as num).toDouble(),
@@ -54,6 +65,9 @@ class MarketplaceRouteQuote {
             .map((item) => MarketplaceMapPoint.fromMap(item as Map))
             .toList(growable: false),
         routeToken: value['route_token'] as String,
+        routeWaypoints: (value['route_waypoints'] as List? ?? const [])
+            .map((item) => MarketplaceMapPoint.fromMap(item as Map))
+            .toList(growable: false),
         prices: Map<String, dynamic>.from(value['prices'] as Map),
       );
 }

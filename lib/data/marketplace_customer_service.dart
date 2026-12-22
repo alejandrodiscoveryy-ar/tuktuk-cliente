@@ -393,6 +393,7 @@ class MarketplaceCustomerSessionStore {
     required MarketplaceMapPoint destination,
     required List<MarketplaceMapPoint> routePoints,
     required double distanceKm,
+    List<MarketplaceMapPoint> waypoints = const [],
     Map<String, dynamic>? retryOptions,
   }) async {
     await _box.put(_activeJobMapKey, <String, dynamic>{
@@ -402,6 +403,8 @@ class MarketplaceCustomerSessionStore {
       'destination': destination.toMap(),
       'distance_km': distanceKm,
       'route_points': routePoints.map((point) => point.toMap()).toList(),
+      if (waypoints.isNotEmpty)
+        'route_waypoints': waypoints.map((point) => point.toWaypoint()).toList(),
     });
   }
 

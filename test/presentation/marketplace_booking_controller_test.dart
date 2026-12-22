@@ -6,6 +6,8 @@ class FakeMapService extends MarketplaceMapService {
   FakeMapService(super.client);
 
   int routeCalls = 0;
+  bool ignoreWaypoints = false;
+  Map<String, dynamic>? lastRoutePricing;
   int priceCalls = 0;
   int createCalls = 0;
   Map<String, dynamic>? lastCreateParams;
@@ -17,19 +19,25 @@ class FakeMapService extends MarketplaceMapService {
     required Map<String, dynamic> pricing,
   }) async {
     routeCalls++;
+    lastRoutePricing = Map<String, dynamic>.from(pricing);
+    final stops = ignoreWaypoints
+        ? <MarketplaceMapPoint>[]
+        : (pricing['route_waypoints'] as List? ?? const [])
+            .map((point) => MarketplaceMapPoint.fromMap(point as Map)).toList();
 
-    return const MarketplaceRouteQuote(
-      distanceKm: 9,
-      durationSeconds: 1200,
-      routePoints: [],
+    return MarketplaceRouteQuote(
+      distanceKm: stops.isEmpty ? 9 : 15,
+      durationSeconds: stops.isEmpty ? 1200 : 1800,
+      routePoints: stops,
+      routeWaypoints: stops,
       routeToken: 'signed',
       prices: {
         'passenger': {
-          'recommended_price': 3900,
+          'recommended_price': stops.isEmpty ? 3900 : 5700,
         },
         'passenger_by_category': {
           'motorcycle': {
-            'recommended_price': 3900,
+            'recommended_price': stops.isEmpty ? 3900 : 5700,
           },
         },
       },
@@ -52,6 +60,8 @@ class FakeMapService extends MarketplaceMapService {
       durationSeconds: 1200,
       routePoints: const [],
       routeToken: routeToken,
+      routeWaypoints: (pricing['route_waypoints'] as List? ?? const [])
+          .map((point) => MarketplaceMapPoint.fromMap(point as Map)).toList(),
       prices: {
         'passenger': {
           'recommended_price': price,
@@ -343,4 +353,36 @@ void main() {
     });
     expect(underway.customerCanCancel, isFalse);
   });
+
+  test('geolocated stops recalculate route and are submitted in order', () async {
+    flow.setOrigin(origin);
+    flow.setDestination(destination);
+    await waitForVerifiedRoute(flow);
+    const first = MarketplaceMapPoint(label:'Hospital González Coro',lat:23.13,lon:-82.39);
+    const second = MarketplaceMapPoint(label:'Parque',lat:23.14,lon:-82.34);
+    await flow.setWaypoints([first,second]);
+    expect(flow.route?.distanceKm,15);
+    expect(flow.stopCount,2);
+    expect(flow.route?.matchesWaypoints([first,second]),isTrue);
+    expect(map.lastRoutePricing?['route_waypoints'],[first.toWaypoint(),second.toWaypoint()]);
+    await flow.submit();
+    expect((map.lastCreateParams?['target_details'] as Map)['route_waypoints'],
+        [first.toWaypoint(),second.toWaypoint()]);
+    await flow.setWaypoints([]);
+    expect(flow.stopCount,0);
+    expect(flow.route?.distanceKm,9);
+  });
+
+  test('old server cannot silently quote a direct route for geolocated stops', () async {
+    flow.setOrigin(origin);
+    flow.setDestination(destination);
+    await waitForVerifiedRoute(flow);
+    map.ignoreWaypoints=true;
+    await flow.setWaypoints([const MarketplaceMapPoint(label:'Parque',lat:23.13,lon:-82.39)]);
+    expect(flow.route,isNull);
+    expect(flow.error,isNotNull);
+    await expectLater(flow.submit(),throwsStateError);
+    expect(map.createCalls,0);
+  });
+
 }
