@@ -2105,25 +2105,6 @@ class _MarketplaceCustomerBookingFlowState
             top: 4,
             child: _floatingOriginDestination(),
           ),
-          if (origin == null && _selectingOrigin == null &&
-              MarketplaceMapService.publicToken.isNotEmpty)
-            const Positioned(
-              top: 161,
-              left: 14,
-              child: IgnorePointer(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: Color(0xDA10202A),
-                    borderRadius: BorderRadius.all(Radius.circular(12)),
-                  ),
-                  child: Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                    child: Text('Azul tenue · Cobertura histórica',
-                        style: TextStyle(color: Colors.white, fontSize: 11)),
-                  ),
-                ),
-              ),
-            ),
           Positioned(
             left: 10,
             right: 10,
