@@ -81,11 +81,32 @@ String? marketplaceComfortAvailabilityError(Object cause) {
   return switch (code) {
     'COMFORT_SCHEDULED_UNAVAILABLE' =>
         'Confort solo está disponible para viajes inmediatos.',
+    'COMFORT_PROMO_UNAVAILABLE' =>
+        'Confort todavía no admite viajes por enlace promocional. '
+        'Tu enlace se conserva; elige otra modalidad si lo deseas.',
+    'COMFORT_CLIENT_VERSION_REQUIRED' =>
+        'Confort solo está disponible desde la versión web actual de TukTuk Cliente.',
     'COMFORT_NOT_AVAILABLE' || 'MODALITY_NOT_PUBLISHED' =>
         'Confort no está disponible ahora. Elige otra modalidad si lo deseas.',
     _ => null,
   };
 }
+
+// Only exact absence of the versioned RPC permits the legacy catalog.
+// Connectivity, permission and other errors fail closed instead of falling back.
+@visibleForTesting
+bool marketplaceComfortCatalogMissing(Object cause) =>
+    cause is PostgrestException &&
+    cause.code == 'PGRST202' &&
+    cause.message.contains('list_marketplace_published_modalities_v2');
+
+@visibleForTesting
+bool marketplaceComfortReferralRestricted({
+  required bool personalPromo,
+  Uri? entryUri,
+}) => personalPromo ||
+    (entryUri?.queryParameters.containsKey('aliado') ?? false) ||
+    (entryUri?.queryParameters.containsKey('conductor') ?? false);
 
 enum MarketplaceBookingStep { location, origin, destination, quote, confirm }
 
@@ -147,7 +168,10 @@ class CustomerBookingFlowController extends ChangeNotifier {
     this.customerService,
     this.session, {
     MarketplacePromoProfile? promo,
-  }) : _promo = promo {
+    // Defaults are the actual runtime; injection allows isolated VM tests.
+    this.comfortClientCapable = kIsWeb,
+    Uri? entryUri,
+  }) : _promo = promo, _entryUriOverride = entryUri {
     if (promo != null) {
       serviceCode = promo.defaultService;
       passengerVehicleCategoryCode = promo.category;
@@ -158,6 +182,19 @@ class CustomerBookingFlowController extends ChangeNotifier {
 
   MarketplacePromoProfile? _promo;
   MarketplacePromoProfile? get promo => _promo;
+  final bool comfortClientCapable;
+  final Uri? _entryUriOverride;
+  Uri? get _entryUri => _entryUriOverride ?? (kIsWeb ? Uri.base : null);
+
+  String? get comfortContextRejectionCode {
+    if (!comfortClientCapable) return 'COMFORT_CLIENT_VERSION_REQUIRED';
+    if (marketplaceComfortReferralRestricted(
+        personalPromo: _promo != null, entryUri: _entryUri)) {
+      return 'COMFORT_PROMO_UNAVAILABLE';
+    }
+    if (scheduledFor != null) return 'COMFORT_SCHEDULED_UNAVAILABLE';
+    return null;
+  }
   final MarketplaceMapService mapService;
   final MarketplaceCustomerService customerService;
   MarketplaceCustomerSessionSnapshot session;
@@ -339,13 +376,15 @@ class CustomerBookingFlowController extends ChangeNotifier {
   // selection must be explicit and the server must quote it independently.
   List<String> get selectablePassengerCategories => publishedPassengerCategories
       .where((code) => code != 'comfort' ||
-          (scheduledFor == null && (route == null || _validComfortPrice(route))))
+          (comfortContextRejectionCode == null &&
+              (route == null || _validComfortPrice(route))))
       .toList(growable: false);
 
   String? get comfortAvailabilityMessage {
     if (!selectedComfort || !publicationReady) return null;
-    if (scheduledFor != null) {
-      return 'Confort solo está disponible para viajes inmediatos.';
+    final contextRejection = comfortContextRejectionCode;
+    if (contextRejection != null) {
+      return marketplaceComfortAvailabilityError(StateError(contextRejection));
     }
     if (!publishedPassengerCategories.contains('comfort') ||
         (route != null && !_validComfortPrice(route))) {
@@ -485,10 +524,28 @@ class CustomerBookingFlowController extends ChangeNotifier {
     publicationReady = false;
     notifyListeners();
     try {
-      final response = await Supabase.instance.client.rpc(
-        'list_marketplace_published_modalities',
-        params: {'target_project_slug': 'tuktuk-control'},
-      ).timeout(const Duration(seconds: 18));
+      // Older/native apps keep the unversioned catalog and cannot see Confort.
+      // The current WebApp opts in through the versioned RPC. Before deployment
+      // of that RPC, only an exact missing-function response allows fallback.
+      dynamic response;
+      var verifiedComfortCatalog = false;
+      if (comfortClientCapable) {
+        try {
+          response = await Supabase.instance.client.rpc(
+            'list_marketplace_published_modalities_v2',
+            params: {'target_project_slug': 'tuktuk-control'},
+          ).timeout(const Duration(seconds: 18));
+          verifiedComfortCatalog = true;
+        } catch (cause) {
+          if (!marketplaceComfortCatalogMissing(cause)) rethrow;
+        }
+      }
+      if (!verifiedComfortCatalog) {
+        response = await Supabase.instance.client.rpc(
+          'list_marketplace_published_modalities',
+          params: {'target_project_slug': 'tuktuk-control'},
+        ).timeout(const Duration(seconds: 18));
+      }
       if (response is! List) throw StateError('MODALITY_CATALOG_INVALID');
       final pairs = response.whereType<Map>().toList();
       final categoriesByService = <String, List<String>>{
@@ -499,11 +556,13 @@ class CustomerBookingFlowController extends ChangeNotifier {
                       ? marketplaceCourierVehicleCategories
                       : marketplaceCargoCourierVehicleCategories)
               .where(
-                (category) => pairs.any(
-                  (r) =>
-                      r['service_code'] == service &&
-                      r['vehicle_category_code'] == category,
-                ),
+                (category) => (category != 'comfort' ||
+                    (verifiedComfortCatalog && comfortContextRejectionCode == null)) &&
+                    pairs.any(
+                      (r) =>
+                          r['service_code'] == service &&
+                          r['vehicle_category_code'] == category,
+                    ),
               )
               .toList(growable: false),
       };
@@ -588,7 +647,7 @@ class CustomerBookingFlowController extends ChangeNotifier {
           !categoriesForService(
             serviceCode,
           ).contains(selectedVehicleCategoryCode) ||
-          (selectedComfort && (scheduledFor != null ||
+          (selectedComfort && (comfortContextRejectionCode != null ||
               !publishedPassengerCategories.contains('comfort') ||
               !_validComfortPrice(route)))
       ? null
@@ -773,9 +832,10 @@ class CustomerBookingFlowController extends ChangeNotifier {
   }
 
   Future<void> refreshRoute() async {
-    if (selectedComfort && scheduledFor != null) {
+    final contextRejection = comfortContextRejectionCode;
+    if (selectedComfort && contextRejection != null) {
       route = null;
-      error = 'Confort solo está disponible para viajes inmediatos.';
+      error = marketplaceComfortAvailabilityError(StateError(contextRejection));
       loading = false;
       notifyListeners();
       return;
@@ -832,9 +892,10 @@ class CustomerBookingFlowController extends ChangeNotifier {
   }
 
   Future<void> reprice() async {
-    if (selectedComfort && scheduledFor != null) {
+    final contextRejection = comfortContextRejectionCode;
+    if (selectedComfort && contextRejection != null) {
       route = null;
-      error = 'Confort solo está disponible para viajes inmediatos.';
+      error = marketplaceComfortAvailabilityError(StateError(contextRejection));
       loading = false;
       notifyListeners();
       return;
@@ -907,8 +968,9 @@ class CustomerBookingFlowController extends ChangeNotifier {
   }
 
   Future<MarketplaceCustomerRequestDraft> submit() async {
-    if (selectedComfort && scheduledFor != null) {
-      throw StateError('COMFORT_SCHEDULED_UNAVAILABLE');
+    final contextRejection = comfortContextRejectionCode;
+    if (selectedComfort && contextRejection != null) {
+      throw StateError(contextRejection);
     }
     if (selectedComfort && (loading || !_validComfortPrice(route))) {
       throw StateError('COMFORT_NOT_AVAILABLE');
@@ -934,7 +996,7 @@ class CustomerBookingFlowController extends ChangeNotifier {
     notifyListeners();
     customer_impulsa_analytics.track('request_started');
     try {
-      final allySlug = kIsWeb ? Uri.base.queryParameters['aliado'] : null;
+      final allySlug = _entryUri?.queryParameters['aliado'];
       final validAlly = allySlug != null &&
           RegExp(r'^[a-z0-9][a-z0-9-]{1,23}$').hasMatch(allySlug) &&
           !allySlug.endsWith('-');
@@ -2688,7 +2750,7 @@ class _MarketplaceCustomerBookingFlowState
         if (flow.selectedComfort && flow.publicationReady &&
             !flow.loading && (flow.error != null ||
                 flow.comfortAvailabilityMessage != null)) ...[
-          if (flow.scheduledFor == null)
+          if (flow.comfortContextRejectionCode == null)
             TextButton(
               onPressed: () async {
                 await flow.loadPublishedModalities();

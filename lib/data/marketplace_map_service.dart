@@ -82,6 +82,23 @@ String? marketplaceMapboxStylePath(Object? raw) {
 }
 
 
+// A compatibility declaration, never authentication. The gateway independently
+// determines real vehicle eligibility, tariff, ownership and publication.
+@visibleForTesting
+Map<String, dynamic> marketplaceMapGatewayBody(
+  String operation,
+  Map<String, dynamic> arguments, {
+  bool comfortClientCapable = kIsWeb,
+}) => {
+  'operation': operation,
+  for (final entry in arguments.entries)
+    if (entry.key != 'operation' && entry.key != 'comfort_client_capable')
+      entry.key: entry.value,
+  if (comfortClientCapable &&
+      const {'route_quote', 'price_quote', 'create_request'}.contains(operation))
+    'comfort_client_capable': true,
+};
+
 class MarketplaceMapService {
   MarketplaceMapService(this._client);
   final SupabaseClient _client;
@@ -165,7 +182,7 @@ class MarketplaceMapService {
       String operation, Map<String, dynamic> arguments) async {
     final response = await _client.functions.invoke(
       'marketplace-map-gateway',
-      body: {'operation': operation, ...arguments},
+      body: marketplaceMapGatewayBody(operation, arguments),
     );
     final body = response.data;
     if (body is! Map || body['error'] != null) {
