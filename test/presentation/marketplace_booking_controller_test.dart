@@ -233,6 +233,25 @@ void main() {
         .containsKey('comfort_client_capable'), isFalse);
   });
 
+  test('publish carries Confort capability only from current WebApp, preserving the exact job and session', () {
+    const params = <String, dynamic>{
+      'target_session_id': 'session',
+      'target_session_token': 'token',
+      'target_job_id': 'job',
+      'target_final_price': 5400,
+      'target_idempotency_key': 'fixture-idempotency',
+    };
+    final web = marketplaceCustomerGatewayBody('publish', params, comfortClientCapable: true);
+    expect(web['operation'], 'publish');
+    expect(web['params'], params);
+    expect(web['comfort_client_capable'], isTrue);
+    final native = marketplaceCustomerGatewayBody('publish', params, comfortClientCapable: false);
+    expect(native['params'], params);
+    expect(native.containsKey('comfort_client_capable'), isFalse);
+    expect(marketplaceCustomerGatewayBody('cancel', params, comfortClientCapable: true)
+        .containsKey('comfort_client_capable'), isFalse);
+  });
+
   CustomerBookingFlowController alternateFlow({
     bool capable = true, MarketplacePromoProfile? promo, Uri? uri,
   }) {
