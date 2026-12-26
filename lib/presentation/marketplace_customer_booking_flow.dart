@@ -3622,6 +3622,16 @@ class _MarketplaceCustomerBookingFlowState
       requestCreated = true;
       // Do not publish a newly calculated Confort fare that the customer
       // has not accepted. Keep the same draft idempotency for explicit retry.
+      if (submittedComfort && flow.selectedComfort &&
+          flow.comfortContextRejectionCode != null) {
+        if (!mounted) return;
+        final reason = marketplaceComfortAvailabilityError(
+            StateError(flow.comfortContextRejectionCode!))!;
+        flow.invalidateComfortOffer(
+            '$reason No se publicó este borrador; comprueba su estado.');
+        setState(() => _publishing = false);
+        return;
+      }
       if (submittedComfort && (!flow.selectedComfort ||
           draft.currency != 'CUP' ||
           draft.recommendedPrice != displayedComfortPrice)) {
@@ -3727,7 +3737,8 @@ class _MarketplaceCustomerBookingFlowState
           ? marketplaceComfortAvailabilityError(error) : null;
       if (comfortRejection != null) {
         flow.invalidateComfortOffer(requestCreated
-            ? 'No se confirmó la publicación de Confort. Comprueba el estado antes de solicitar otro servicio.'
+            ? '$comfortRejection No se confirmó la publicación. '
+                'Comprueba el estado antes de solicitar otro servicio.'
             : comfortRejection);
       }
       setState(() {
