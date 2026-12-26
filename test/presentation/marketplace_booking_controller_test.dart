@@ -9,6 +9,8 @@ class FakeMapService extends MarketplaceMapService {
   bool ignoreWaypoints = false;
   Map<String, dynamic>? lastRoutePricing;
   int priceCalls = 0;
+  bool rejectComfort = false;
+  Map<String, dynamic>? lastRepricePricing;
   int createCalls = 0;
   Map<String, dynamic>? lastCreateParams;
 
@@ -40,6 +42,8 @@ class FakeMapService extends MarketplaceMapService {
           'motorcycle': {
             'recommended_price': amount,
           },
+          'light_car': {'recommended_price': amount + 800, 'currency': 'CUP'},
+          'comfort': {'recommended_price': amount + 1500, 'currency': 'CUP'},
         },
       },
     );
@@ -53,6 +57,10 @@ class FakeMapService extends MarketplaceMapService {
     required Map<String, dynamic> pricing,
   }) async {
     priceCalls++;
+    lastRepricePricing = Map<String, dynamic>.from(pricing);
+    if (rejectComfort && pricing['vehicle_category_code'] == 'comfort') {
+      throw StateError('COMFORT_NOT_AVAILABLE');
+    }
 
     final hasStops = (pricing['route_waypoints'] as List? ?? const []).isNotEmpty;
     final price = (hasStops ? 5700 : 3900) + (pricing['urgent'] == true ? 1000 : 0);
@@ -72,6 +80,8 @@ class FakeMapService extends MarketplaceMapService {
           'motorcycle': {
             'recommended_price': price,
           },
+          'light_car': {'recommended_price': price + 800, 'currency': 'CUP'},
+          'comfort': {'recommended_price': price + 1500, 'currency': 'CUP'},
         },
       },
     );
@@ -148,6 +158,7 @@ void main() {
         customerId: 'customer',
         token: 'token',
       ),
+      comfortClientCapable: true,
     );
     flow.publicationReady = true;
     flow.publishedServices = const ['passenger', 'courier', 'cargo'];
@@ -186,6 +197,229 @@ void main() {
     flow.publicationReady = false;
     expect(flow.alternativesFor('light_car'), isEmpty);
     expect(map.createCalls, 0);
+  });
+
+  test('only the exact missing versioned catalog RPC can fall back to legacy', () {
+    expect(marketplaceComfortCatalogMissing(const PostgrestException(
+      code: 'PGRST202',
+      message: 'Could not find public.list_marketplace_published_modalities_v2 in the schema cache',
+    )), isTrue);
+    expect(marketplaceComfortCatalogMissing(const PostgrestException(
+      code: '42501', message: 'list_marketplace_published_modalities_v2 denied',
+    )), isFalse);
+    expect(marketplaceComfortCatalogMissing(const PostgrestException(
+      code: 'PGRST202', message: 'Different function missing',
+    )), isFalse);
+    expect(marketplaceComfortCatalogMissing(StateError('offline')), isFalse);
+  });
+
+  test('only capable WebApp requests carry the version marker at the gateway entry', () {
+    for (final op in ['route_quote', 'price_quote', 'create_request']) {
+      final arguments = <String, dynamic>{
+        'pricing': {'vehicle_category_code': 'comfort'},
+        'params': {'target_vehicle_category_code': 'comfort'},
+      };
+      final web = marketplaceMapGatewayBody(op, arguments, comfortClientCapable: true);
+      expect(web['operation'], op);
+      expect(web['comfort_client_capable'], isTrue);
+      expect(web['pricing'], arguments['pricing']);
+      expect(web['params'], arguments['params']);
+      final native = marketplaceMapGatewayBody(
+          op, {...arguments, 'comfort_client_capable': true},
+          comfortClientCapable: false);
+      expect(native.containsKey('comfort_client_capable'), isFalse);
+    }
+    expect(marketplaceMapGatewayBody('geocode', {}, comfortClientCapable: true)
+        .containsKey('comfort_client_capable'), isFalse);
+  });
+
+  test('publish carries Confort capability only from current WebApp, preserving the exact job and session', () {
+    const params = <String, dynamic>{
+      'target_session_id': 'session',
+      'target_session_token': 'token',
+      'target_job_id': 'job',
+      'target_final_price': 5400,
+      'target_idempotency_key': 'fixture-idempotency',
+    };
+    final web = marketplaceCustomerGatewayBody('publish', params, comfortClientCapable: true);
+    expect(web['operation'], 'publish');
+    expect(web['params'], params);
+    expect(web['comfort_client_capable'], isTrue);
+    final native = marketplaceCustomerGatewayBody('publish', params, comfortClientCapable: false);
+    expect(native['params'], params);
+    expect(native.containsKey('comfort_client_capable'), isFalse);
+    expect(marketplaceCustomerGatewayBody('cancel', params, comfortClientCapable: true)
+        .containsKey('comfort_client_capable'), isFalse);
+  });
+
+  CustomerBookingFlowController alternateFlow({
+    bool capable = true, MarketplacePromoProfile? promo, Uri? uri,
+  }) {
+    final alternative = CustomerBookingFlowController(map, MarketplaceCustomerService(client),
+      const MarketplaceCustomerSessionSnapshot(
+        sessionId: 'session', customerId: 'customer', token: 'token'),
+      promo: promo, comfortClientCapable: capable, entryUri: uri);
+    alternative.publicationReady = true;
+    alternative.publishedServices = const ['passenger'];
+    alternative.publishedPassengerCategories = const ['light_car', 'comfort'];
+    alternative.publishedCategoriesByService = {
+      'passenger': const ['light_car', 'comfort'],
+    };
+    return alternative;
+  }
+
+  test('legacy or native context cannot select or create Confort from a stale catalog', () async {
+    final legacy = alternateFlow(capable: false);
+    addTearDown(legacy.dispose);
+    legacy.passengerVehicleCategoryCode = 'light_car';
+    expect(legacy.selectablePassengerCategories, ['light_car']);
+    legacy.setPassengerVehicleCategory('comfort');
+    expect(legacy.selectedVehicleCategoryCode, 'light_car');
+
+    // A malformed restored Confort state still fails closed at submit.
+    legacy.passengerVehicleCategoryCode = 'comfort';
+    expect(legacy.selectedPrice, isNull);
+    expect(legacy.comfortAvailabilityMessage, contains('versión web'));
+    await expectLater(legacy.submit(), throwsA(isA<StateError>().having(
+      (e) => e.message, 'message', 'COMFORT_CLIENT_VERSION_REQUIRED')));
+    expect(map.createCalls, 0);
+  });
+
+  test('personal Impulsa context blocks Confort and retains selected promo attribution', () async {
+    const profile = MarketplacePromoProfile(code: 'fixture-promo',
+        name: 'Perfil de prueba', category: 'light_car', services: ['passenger']);
+    final personal = alternateFlow(promo: profile);
+    addTearDown(personal.dispose);
+    expect(personal.selectablePassengerCategories, ['light_car']);
+    personal.setPassengerVehicleCategory('comfort');
+    expect(personal.selectedVehicleCategoryCode, 'light_car');
+    personal.passengerVehicleCategoryCode = 'comfort';
+    await expectLater(personal.submit(), throwsA(isA<StateError>().having(
+      (e) => e.message, 'message', 'COMFORT_PROMO_UNAVAILABLE')));
+    expect(personal.promo, same(profile));
+    expect(personal.selectedVehicleCategoryCode, 'comfort');
+    expect(map.createCalls, 0);
+    personal.setPassengerVehicleCategory('light_car');
+    personal.setOrigin(origin);
+    personal.setDestination(destination);
+    await waitForVerifiedRoute(personal);
+    await personal.submit();
+    expect(map.lastCreateParams?['target_vehicle_category_code'], 'light_car');
+    expect(map.lastCreateParams?['target_promo_code'], profile.code);
+  });
+
+  test('ally context blocks Confort but preserves an explicitly chosen Auto ally attribution', () async {
+    final ally = alternateFlow(uri: Uri.parse('https://example.test/?aliado=aliado-prueba'));
+    addTearDown(ally.dispose);
+    ally.passengerVehicleCategoryCode = 'light_car';
+    expect(ally.selectablePassengerCategories, ['light_car']);
+    ally.setPassengerVehicleCategory('comfort');
+    expect(ally.selectedVehicleCategoryCode, 'light_car');
+    ally.passengerVehicleCategoryCode = 'comfort';
+    await expectLater(ally.submit(), throwsA(isA<StateError>().having(
+      (e) => e.message, 'message', 'COMFORT_PROMO_UNAVAILABLE')));
+    expect(ally.selectedVehicleCategoryCode, 'comfort');
+    expect(map.createCalls, 0);
+    ally.setPassengerVehicleCategory('light_car');
+    ally.setOrigin(origin);
+    ally.setDestination(destination);
+    await waitForVerifiedRoute(ally);
+    await ally.submit();
+    expect(map.lastCreateParams?['target_vehicle_category_code'], 'light_car');
+    expect(map.lastCreateParams?['target_ally_slug'], 'aliado-prueba');
+  });
+
+  test('server compatibility and referral rejection have specific messages', () {
+    expect(marketplaceComfortAvailabilityError(StateError('COMFORT_PROMO_UNAVAILABLE')),
+      contains('Tu enlace se conserva'));
+    expect(marketplaceComfortAvailabilityError(StateError('COMFORT_CLIENT_VERSION_REQUIRED')),
+      contains('versión web'));
+    expect(marketplaceComfortAvailabilityError(StateError('OFFLINE')), isNull);
+  });
+
+  test('Confort uses its own CUP fare, keeps the commercial alias through quote and submit', () async {
+    flow.publishedPassengerCategories = const ['motorcycle', 'light_car', 'comfort'];
+    flow.setOrigin(origin);
+    flow.setDestination(destination);
+    await waitForVerifiedRoute(flow);
+    expect(flow.selectablePassengerCategories, containsAll(['light_car', 'comfort']));
+    expect(flow.vehiclePriceForCard('light_car'), {'recommended_price': 4700, 'currency': 'CUP'});
+    flow.setPassengerVehicleCategory('comfort');
+    await waitForVerifiedRoute(flow);
+    expect(flow.selectedPrice?['recommended_price'], 5400);
+    expect(map.lastRepricePricing?['vehicle_category_code'], 'comfort');
+    expect(flow.pricing['vehicle_category_code'], 'comfort');
+    await flow.submit();
+    expect(map.createCalls, 1);
+    expect(map.lastCreateParams?['target_vehicle_category_code'], 'comfort');
+    expect(map.lastCreateParams?['target_service_code'], 'passenger');
+  });
+
+  test('Confort hides on missing or invalid tariff and never borrows the Auto price', () async {
+    flow.publishedPassengerCategories = const ['light_car', 'comfort'];
+    flow.origin = origin;
+    flow.destination = destination;
+    flow.passengerVehicleCategoryCode = 'comfort';
+    for (final row in [
+      null, {'recommended_price': 'NaN', 'currency': 'CUP'},
+      {'recommended_price': 0, 'currency': 'CUP'},
+      {'recommended_price': 5400, 'currency': 'USD'},
+      {'recommended_price': 5400},
+    ]) {
+      flow.route = MarketplaceRouteQuote(
+        distanceKm: 9, durationSeconds: 1200, routePoints: const [],
+        routeToken: 'signed',
+        prices: {'passenger_by_category': {
+          'light_car': {'recommended_price': 4700, 'currency': 'CUP'},
+          'comfort': row,
+        }},
+      );
+      expect(flow.selectablePassengerCategories, ['light_car']);
+      expect(flow.selectedPrice, isNull);
+      expect(flow.selectedVehicleCategoryCode, 'comfort');
+      await expectLater(flow.submit(), throwsStateError);
+    }
+    expect(map.createCalls, 0);
+  });
+
+  test('Confort is not selectable for scheduled trips and a stale selection cannot submit', () async {
+    flow.publishedPassengerCategories = const ['light_car', 'comfort'];
+    flow.passengerVehicleCategoryCode = 'light_car';
+    flow.scheduledFor = DateTime(2027, 1, 1, 12);
+    flow.setPassengerVehicleCategory('comfort');
+    expect(flow.selectablePassengerCategories, ['light_car']);
+    expect(flow.selectedVehicleCategoryCode, 'light_car');
+    // Simulate a restored, previously selected Confort request.
+    flow.passengerVehicleCategoryCode = 'comfort';
+    expect(flow.selectedPrice, isNull);
+    expect(flow.comfortAvailabilityMessage, contains('inmediatos'));
+    await expectLater(flow.submit(), throwsStateError);
+    expect(map.createCalls, 0);
+  });
+
+  test('server revocation invalidates Confort, keeping Auto and requiring explicit new selection', () async {
+    flow.publishedPassengerCategories = const ['motorcycle', 'light_car', 'comfort'];
+    flow.setOrigin(origin);
+    flow.setDestination(destination);
+    await waitForVerifiedRoute(flow);
+    flow.setPassengerVehicleCategory('comfort');
+    await waitForVerifiedRoute(flow);
+    map.rejectComfort = true;
+    await flow.reprice();
+    expect(flow.route, isNull);
+    expect(flow.selectedPrice, isNull);
+    expect(flow.selectedVehicleCategoryCode, 'comfort');
+    expect(flow.selectablePassengerCategories, ['motorcycle', 'light_car']);
+    expect(flow.error, contains('Confort no está disponible'));
+    await expectLater(flow.submit(), throwsStateError);
+    expect(map.createCalls, 0);
+
+    flow.setPassengerVehicleCategory('light_car');
+    await waitForVerifiedRoute(flow);
+    expect(flow.selectedVehicleCategoryCode, 'light_car');
+    expect(flow.selectedPrice?['recommended_price'], 4700);
+    await flow.submit();
+    expect(map.lastCreateParams?['target_vehicle_category_code'], 'light_car');
   });
 
   test(

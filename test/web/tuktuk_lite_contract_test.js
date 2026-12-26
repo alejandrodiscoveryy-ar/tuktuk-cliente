@@ -147,6 +147,12 @@ test('al regresar de mensajes Lite no asegura una reserva ni obliga a reescribir
   assert.match(js,/form\.hidden = false/);
   assert.doesNotMatch(html,/En breve, una operadora se pondrá en contacto/);
 });
+test('Lite no anuncia Confort ni acepta introducirlo por fuera del catálogo completo',()=>{
+  assert.equal(core.validateForm({...fields,service:'Auto'}),null);
+  assert.match(core.validateForm({...fields,service:'Confort'}),/servicio/);
+  assert.doesNotMatch(html,/<option[^>]*>\s*Confort\s*<\/option>/i);
+});
+
 test('Lite es HTML minimo independiente y sin creacion de carreras automatica',()=>{
   assert.doesNotMatch(html,/flutter_bootstrap|main\.dart\.js|firebase|mapbox/i);
   assert.match(js,/fullAppUrl\(root\.location\.search, 'lite'\)/);

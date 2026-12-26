@@ -537,6 +537,21 @@ class MarketplacePickupArrivalEstimate {
   }
 }
 
+// The WebApp only advertises its Confort capability at publication. This
+// marker is not an auth token; the server still verifies session, ownership,
+// stored commercial tier, tariff and driver availability.
+@visibleForTesting
+Map<String, dynamic> marketplaceCustomerGatewayBody(
+  String operation,
+  Map<String, dynamic>? params, {
+  bool comfortClientCapable = kIsWeb,
+}) => {
+  'operation': operation,
+  'params': params ?? const <String, dynamic>{},
+  if (comfortClientCapable && operation == 'publish')
+    'comfort_client_capable': true,
+};
+
 class MarketplaceCustomerService {
   MarketplaceCustomerService(this._client);
 
@@ -569,10 +584,7 @@ class MarketplaceCustomerService {
   ]) async {
     final response = await _client.functions.invoke(
       'marketplace-customer-gateway',
-      body: {
-        'operation': operation,
-        'params': params ?? const <String, dynamic>{},
-      },
+      body: marketplaceCustomerGatewayBody(operation, params),
     );
     final value = response.data;
     if (value is Map && value['error'] != null) {
