@@ -6,6 +6,8 @@ on:
       - 'lib/presentation/marketplace_customer.dart'
       - 'lib/presentation/marketplace_promo_entry.dart'
       - 'lib/data/marketplace_customer_service.dart'
+      - 'lib/data/marketplace_map_service.dart'
+      - 'test/domain/marketplace_map_style_test.dart'
       - 'lib/presentation/marketplace_customer_tracking.dart'
       - 'lib/presentation/marketplace_customer_booking_flow.dart'
       - 'lib/presentation/customer_eltoque_banner.dart'

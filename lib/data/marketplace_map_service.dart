@@ -149,32 +149,71 @@ class MarketplaceMapService {
   }
 
 
-  static Future<void> loadPublicConfiguration(SupabaseClient client) async {
+  static const _publicVisualCacheKey = 'map-public-visual-v1';
+  static const _publicVisualCacheTtl = Duration(minutes: 10);
+  static Future<void>? _publicVisualInFlight;
+
+  @visibleForTesting
+  static Map? freshPublicVisualCache(Object? value, DateTime now) {
+    if (value is! Map) return null;
+    final savedAt = DateTime.tryParse('${value['saved_at']}');
+    final capability = value['capability'];
+    if (savedAt == null || capability is! Map) return null;
+    final age = now.difference(savedAt);
+    if (age.isNegative || age >= _publicVisualCacheTtl) return null;
+    if (capability['capability'] != 'map_visual' ||
+        capability['enabled'] != true || capability['provider_code'] != 'mapbox') return null;
+    return capability;
+  }
+
+  static Future<void> loadPublicConfiguration(SupabaseClient client) {
+    final pending = _publicVisualInFlight;
+    if (pending != null) return pending;
+    final future = _loadPublicConfigurationOnce(client);
+    _publicVisualInFlight = future;
+    return future.whenComplete(() {
+      if (identical(_publicVisualInFlight, future)) _publicVisualInFlight = null;
+    });
+  }
+
+  static Future<void> _loadPublicConfigurationOnce(SupabaseClient client) async {
+    final previousToken = _publicToken;
+    final previousStyle = _mapStyle;
+    final previousTileSize = _tileSize;
     try {
-      final previousToken = _publicToken;
-      final previousStyle = _mapStyle;
-      final previousTileSize = _tileSize;
+      Map? cached;
+      try {
+        cached = freshPublicVisualCache(
+          Hive.box(_metaBox).get(_publicVisualCacheKey), DateTime.now().toUtc());
+      } catch (_) { /* storage is optional */ }
+      if (cached != null && applyPublicVisualCapability(cached)) return;
       final value = await client.rpc(
         'get_public_marketplace_map_capabilities_by_slug',
-        params: {
-          'target_project_slug': 'tuktuk-control',
-        },
+        params: {'target_project_slug': 'tuktuk-control'},
       ).timeout(const Duration(seconds: 8));
-
-      if (value is! Map) return;
-      final capabilities = value['capabilities'];
-      if (capabilities is! List) return;
-
-      for (final item in capabilities) {
-        if (item is Map && applyPublicVisualCapability(item)) break;
-      }
-      if (_publicToken != previousToken ||
-          _mapStyle != previousStyle ||
-          _tileSize != previousTileSize) {
-        publicVisualRevision.value++;
+      if (value is! Map || value['capabilities'] is! List) return;
+      for (final item in value['capabilities'] as List) {
+        if (item is Map && applyPublicVisualCapability(item)) {
+          // Only cache the anonymous cosmetic configuration, not the response,
+          // session, fares, live fleet, permission or job state.
+          try {
+            await Hive.box(_metaBox).put(_publicVisualCacheKey, {
+              'saved_at': DateTime.now().toUtc().toIso8601String(),
+              'capability': {
+                'capability': 'map_visual', 'enabled': true, 'provider_code': 'mapbox',
+                if (_publicToken.startsWith('pk.')) 'public_token': _publicToken,
+                'config': {'style': _mapStyle, 'tile_size': _tileSize},
+              },
+            });
+          } catch (_) { /* cache failures do not block the map */ }
+          break;
+        }
       }
     } catch (_) {
       // El mapa usa el token publico integrado; un fallo de red no bloquea la app.
+    } finally {
+      if (_publicToken != previousToken || _mapStyle != previousStyle ||
+          _tileSize != previousTileSize) publicVisualRevision.value++;
     }
   }
 
