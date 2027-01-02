@@ -55,7 +55,7 @@ test('HTML dibuja un fondo oscuro y marca el inicio antes de bootstrap', () => {
   assert.match(html, /<meta name="theme-color" content="#050B10">/);
   assert.match(html, /html, body \{[^}]*background:\s*#050B10/i);
   assert.match(html, /id="tuktuk-startup"/);
-  assert.match(html, /src="icons\/Icon-192\.png"/);
+  assert.match(html, /src="startup-brand\.png"/);
   assert.ok(html.indexOf('TUKTUK_STARTUP_SCRIPT_BEGIN') < html.indexOf('<script>{{flutter_bootstrap_js}}</script>'));
   assert.match(html, /prefers-reduced-motion/);
 });

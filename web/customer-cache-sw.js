@@ -5,10 +5,10 @@ const TUKTUK_CACHE_NAME = TUKTUK_CACHE_PREFIX + '__TUKTUK_RELEASE__';
 const TUKTUK_SCOPE = new URL(self.registration.scope);
 const TUKTUK_SHELL = [
   '', 'index.html', 'main.dart.js',
-  'manifest.json', 'favicon.png', 'icons/Icon-192.png',
+  'manifest.json', 'favicon.png', 'icons/Icon-192.png', 'startup-brand.png', 'brand-runtime.js',
 ];
-const TUKTUK_REVALIDATE = /^(?:index\.html|flutter_bootstrap\.js|flutter\.js|main\.dart\.js|manifest\.json)$/;
-const TUKTUK_STATIC = /^(?:favicon\.png|icons\/[^/]+\.png|assets\/|canvaskit\/)/;
+const TUKTUK_REVALIDATE = /^(?:index\.html|flutter_bootstrap\.js|flutter\.js|main\.dart\.js|manifest\.json|brand-runtime\.js)$/;
+const TUKTUK_STATIC = /^(?:favicon\.png|startup-brand\.png|icons\/[^/]+\.png|assets\/|canvaskit\/)/;
 const tuktukUrl = (name) => new URL(name, TUKTUK_SCOPE).href;
 
 self.addEventListener('install', (event) => {

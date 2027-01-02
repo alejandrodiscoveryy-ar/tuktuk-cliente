@@ -674,7 +674,17 @@ class _TuktukBrandLockup extends StatelessWidget {
   final double width;
 
   @override
-  Widget build(BuildContext context) => Semantics(
+  Widget build(BuildContext context) => ValueListenableBuilder<Map<String, String>>(
+    valueListenable: _customerBrandAssets,
+    builder: (context, assets, child) {
+      final logo = assets['logo'];
+      if (logo == null) return _defaultLogo();
+      return Semantics(label: 'TUKTUK - Tu ciudad te mueve', image: true,
+        child: Image.network(logo, width: width, height: width / 2.5, fit: BoxFit.contain,
+          errorBuilder: (_, __, ___) => _defaultLogo()));
+    },
+  );
+  Widget _defaultLogo() => Semantics(
         label: 'TUKTUK - Tu ciudad te mueve',
         image: true,
         child: SizedBox(
