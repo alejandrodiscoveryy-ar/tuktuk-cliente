@@ -1,5 +1,8 @@
 import 'dart:async';
 import 'services/runtime_config.dart';
+import 'services/customer_brand_runtime_stub.dart'
+    if (dart.library.js_interop) 'services/customer_brand_runtime_web.dart'
+    as customer_brand_web;
 import 'dart:convert';
 import 'dart:math';
 import 'dart:ui' as ui;
@@ -31,6 +34,7 @@ import 'package:latlong2/latlong.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+part 'services/customer_brand_assets.dart';
 part 'data/marketplace_customer_service.dart';
 part 'data/marketplace_customer_request.dart';
 part 'data/marketplace_map_service.dart';
@@ -117,6 +121,7 @@ Future<void> main() async {
       url: _supabaseUrl, publishableKey: _supabasePublishableKey);
 
   final client = Supabase.instance.client;
+  _publishCustomerBrandPaths(client, Hive.box(_metaBox).get(_customerBrandCache));
   runtimeConfig.start(
     cached: Hive.box(_metaBox).get('runtime-config-v1'),
     fetch: () async {
@@ -147,6 +152,7 @@ Future<void> main() async {
   WidgetsBinding.instance.addPostFrameCallback((_) {
     unawaited(_initializeCustomerFirebaseAfterFirstFrame(ready));
     unawaited(_loadPublicMapConfigurationAfterFirstFrame(client));
+    unawaited(_refreshCustomerBrandAfterFirstFrame(client));
   });
   // Ni mapas remotos ni Firebase bloquean la primera pantalla utilizable.
   runApp(MarketplaceCustomerApp(client: client));

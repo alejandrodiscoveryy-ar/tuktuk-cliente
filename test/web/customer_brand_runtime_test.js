@@ -1,0 +1,20 @@
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const vm=require('node:vm');
+const source=fs.readFileSync('web/brand-runtime.js','utf8');
+const root='https://vvxvnywzgtqhlaqpxyqh.supabase.co/storage/v1/object/public/project-branding/dfb41cea-a812-46f2-b511-7a60bd3d78af/';
+const external=root+'favicon-11111111-1111-1111-1111-111111111111.png';
+const startup=root+'logo-22222222-2222-2222-2222-222222222222.png';
+test('exterior and startup never substitute for one another',()=>{
+  const icon={}, splash={};const state={};
+  const context={window:{},URL,document:{querySelector:sel=>sel==='link[rel="icon"]'?icon:splash},localStorage:{setItem:(k,v)=>state[k]=v,getItem:k=>state[k]}};
+  vm.runInNewContext(source,context);
+  assert.equal(icon.href,'favicon.png');assert.equal(splash.src,'startup-brand.png');
+  context.window.tuktukApplyCustomerBrand(JSON.stringify({exterior:external,mascot:startup}));
+  assert.equal(icon.href,external.replace(/\.png$/,'/favicon-32.png'));assert.equal(splash.src,'startup-brand.png');
+  context.window.tuktukApplyCustomerBrand(JSON.stringify({startup,exterior:startup}));
+  assert.equal(icon.href,'favicon.png');assert.equal(splash.src,startup);
+  context.window.tuktukApplyCustomerBrand(JSON.stringify({exterior:'https://example.com/bad.png',startup:external}));
+  assert.equal(icon.href,'favicon.png');assert.equal(splash.src,'startup-brand.png');
+});

@@ -110,6 +110,11 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
+      - name: Sync approved Cliente brand resources
+        run: |
+          python3 -m pip install --disable-pip-version-check Pillow==11.3.0
+          python3 tool/sync_customer_branding.py --target web
+
       - name: Analyze
         run: flutter analyze --no-fatal-infos
 

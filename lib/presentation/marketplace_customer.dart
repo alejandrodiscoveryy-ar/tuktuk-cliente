@@ -624,6 +624,7 @@ class _MarketplaceCustomerShellState extends State<MarketplaceCustomerShell> {
                       children: [
                         _TuktukBrandLockup(width: 125),
                         Spacer(),
+                        _CustomerBrandMascot(),
                         Icon(Icons.my_location_outlined,
                             color: TuktukTheme.mint),
                       ],
